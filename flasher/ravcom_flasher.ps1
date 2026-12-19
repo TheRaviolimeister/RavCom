@@ -8,9 +8,6 @@ $Cache = Join-Path $env:LOCALAPPDATA 'RavCom\Flasher'
 New-Item -ItemType Directory -Force -Path $Cache | Out-Null
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$de = (Get-Culture).TwoLetterISOLanguageName -eq 'de'
-function T([string]$deText, [string]$enText) { if ($de) { $deText } else { $enText } }
-
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
   [Security.Principal.WindowsBuiltInRole]::Administrator)
 
@@ -24,11 +21,10 @@ $worker = {
   Add-Type -AssemblyName System.Net.Http
   function Log([string]$s) { [void]$sync.Log.Add($s) }
   function Prog([int]$p, [string]$s) { $sync.Pct = [Math]::Max(0, [Math]::Min(100, $p)); if ($s) { $sync.Status = $s } }
-  function L([string]$d, [string]$e) { if ($job.De) { $d } else { $e } }
 
   function Get-File([string]$url, [string]$dest, [string]$what) {
     if (Test-Path $dest) { return }
-    Log ((L 'Lade {0} …' 'Downloading {0} …') -f $what)
+    Log ('Downloading {0} …' -f $what)
     $http = New-Object Net.Http.HttpClient
     $http.Timeout = [TimeSpan]::FromMinutes(60)
     $http.DefaultRequestHeaders.UserAgent.ParseAdd('RavCom-Flasher')
@@ -42,19 +38,19 @@ $worker = {
     try {
       while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
         $out.Write($buf, 0, $n); $done += $n
-        if ($len) { Prog ([int](100 * $done / $len)) ((L '{0}: {1:N0} / {2:N0} MB' '{0}: {1:N0} / {2:N0} MB') -f $what, ($done / 1MB), ($len / 1MB)) }
-        if ($sync.Cancel) { throw (L 'Abgebrochen' 'Cancelled') }
+        if ($len) { Prog ([int](100 * $done / $len)) ('{0}: {1:N0} / {2:N0} MB' -f $what, ($done / 1MB), ($len / 1MB)) }
+        if ($sync.Cancel) { throw 'Cancelled' }
       }
     } finally { $out.Close(); $in.Close(); $http.Dispose() }
     Move-Item -Force $tmp $dest
   }
 
   function Test-Sha([string]$file, [string]$expected) {
-    if (-not $expected) { Log (L 'Hinweis: keine Prüfsumme im Release gefunden.' 'Note: no checksum found in the release.'); return }
-    Prog 0 (L 'Prüfsumme …' 'Checking checksum …')
+    if (-not $expected) { Log 'Note: no checksum found in the release.'; return }
+    Prog 0 'Checking checksum …'
     $h = (Get-FileHash -Algorithm SHA256 $file).Hash.ToLower()
-    if ($h -ne $expected.ToLower()) { Remove-Item -Force $file; throw (L 'Prüfsumme falsch – Datei gelöscht, bitte noch einmal.' 'Checksum mismatch – file deleted, please try again.') }
-    Log ((L 'Prüfsumme ok ({0}…)' 'Checksum ok ({0}…)') -f $h.Substring(0, 16))
+    if ($h -ne $expected.ToLower()) { Remove-Item -Force $file; throw 'Checksum mismatch – file deleted, please try again.' }
+    Log ('Checksum ok ({0}…)' -f $h.Substring(0, 16))
   }
 
   try {
@@ -71,10 +67,10 @@ $worker = {
         $et = Get-ChildItem -Recurse -Filter esptool.exe (Join-Path $job.Cache 'esptool') | Select-Object -First 1
       }
       $fw = Join-Path $job.Cache ("{0}-{1}" -f $job.Version, $job.Asset)
-      Get-File $job.Url $fw ((L 'Firmware ESP32 {0}' 'firmware ESP32 {0}') -f $job.Role)
+      Get-File $job.Url $fw ('firmware ESP32 {0}' -f $job.Role)
       Test-Sha $fw $job.Sha
-      Log ((L 'Flashe ESP32 {0} an {1} …' 'Flashing ESP32 {0} on {1} …') -f $job.Role, $job.Port)
-      Prog 0 (L 'Flashen …' 'Flashing …')
+      Log ('Flashing ESP32 {0} on {1} …' -f $job.Role, $job.Port)
+      Prog 0 'Flashing …'
       $psi = New-Object Diagnostics.ProcessStartInfo
       $psi.FileName = $et.FullName
       $psi.Arguments = "--chip esp32s3 --port $($job.Port) --baud 460800 write-flash 0x0 `"$fw`""
@@ -85,7 +81,7 @@ $worker = {
       while (-not $p.StandardOutput.EndOfStream) {
         $c = [char]$p.StandardOutput.Read()
         if ($c -eq "`r" -or $c -eq "`n") {
-          if ($line -match '\((\d+) ?%\)') { Prog ([int]$Matches[1]) ((L 'Flashen {0} %' 'Flashing {0} %') -f $Matches[1]) }
+          if ($line -match '\((\d+) ?%\)') { Prog ([int]$Matches[1]) ('Flashing {0} %' -f $Matches[1]) }
           elseif ($line.Trim()) { Log $line.Trim() }
           $line = ''
         } else { $line += $c }
@@ -94,19 +90,19 @@ $worker = {
       $err = $errTask.Result
       if ($p.ExitCode -ne 0) {
         if ($err) { Log $err.Trim() }
-        throw (L 'Flashen fehlgeschlagen. Tipp: BOOT-Taste am ESP32 halten, RST drücken, BOOT loslassen und noch einmal.' 'Flashing failed. Tip: hold BOOT on the ESP32, press RST, release BOOT and try again.')
+        throw 'Flashing failed. Tip: hold BOOT on the ESP32, press RST, release BOOT and try again.'
       }
-      Prog 100 (L 'Fertig' 'Done')
-      Log (L 'FERTIG. USB-Kabel ab- und wieder anstecken (oder RST drücken), dann startet die neue Firmware. Künftige Updates spielt die Node selbst ein.' 'DONE. Unplug and replug the USB cable (or press RST) to start the new firmware. Future updates are installed by the node itself.')
+      Prog 100 'Done'
+      Log 'DONE. Unplug and replug the USB cable (or press RST) to start the new firmware. Future updates are installed by the node itself.'
     } else {
       # --- SD card for the Orange Pi
       $gz = Join-Path $job.Cache $job.Asset
-      Get-File $job.Url $gz (L 'SD-Abbild' 'SD image')
+      Get-File $job.Url $gz 'SD image'
       Test-Sha $gz $job.Sha
       $n = $job.Disk
       $d = Get-Disk -Number $n
       if ($d.BusType -notin @('SD', 'USB', 'MMC') -or $d.IsBoot -or $d.IsSystem -or $d.Size -gt 256GB) { throw 'Unsafe target disk – cancelled' }
-      Log ((L 'Schreibe auf Disk {0} ({1}, {2:N1} GB) …' 'Writing to disk {0} ({1}, {2:N1} GB) …') -f $n, $d.FriendlyName, ($d.Size / 1e9))
+      Log ('Writing to disk {0} ({1}, {2:N1} GB) …' -f $n, $d.FriendlyName, ($d.Size / 1e9))
       $locks = @(); $offline = $false
       try {
         if ($d.IsReadOnly) { Set-Disk -Number $n -IsReadOnly $false }
@@ -131,14 +127,14 @@ $worker = {
           $disk.Write($buf, 0, $w)
           [void]$sha.TransformBlock($buf, 0, $w, $null, 0)
           $done += $w
-          Prog ([int](100 * $src.Position / $src.Length)) ((L 'Schreiben: {0:N0} MB, {1:N1} MB/s' 'Writing: {0:N0} MB, {1:N1} MB/s') -f ($done / 1MB), (($done / 1MB) / [Math]::Max($sw.Elapsed.TotalSeconds, 0.1)))
-          if ($sync.Cancel) { throw (L 'Abgebrochen – Karte ist unvollständig, bitte neu schreiben.' 'Cancelled – the card is incomplete, write it again.') }
+          Prog ([int](100 * $src.Position / $src.Length)) ('Writing: {0:N0} MB, {1:N1} MB/s' -f ($done / 1MB), (($done / 1MB) / [Math]::Max($sw.Elapsed.TotalSeconds, 0.1)))
+          if ($sync.Cancel) { throw 'Cancelled – the card is incomplete, write it again.' }
           if ($r -lt $buf.Length) { break }
         }
         [void]$sha.TransformFinalBlock((New-Object byte[] 0), 0, 0)
         $want = [BitConverter]::ToString($sha.Hash)
         $disk.Flush(); $disk.Close(); $z.Close()
-        Log ((L 'Geschrieben: {0:N0} MB in {1:N0} s. Prüfe …' 'Written: {0:N0} MB in {1:N0} s. Verifying …') -f ($done / 1MB), $sw.Elapsed.TotalSeconds)
+        Log ('Written: {0:N0} MB in {1:N0} s. Verifying …' -f ($done / 1MB), $sw.Elapsed.TotalSeconds)
         # read everything back and compare
         $h = [RavRawDisk]::Open("\\.\PhysicalDrive$n", $false)
         $disk = New-Object IO.FileStream($h, [IO.FileAccess]::Read, 1)
@@ -151,21 +147,43 @@ $worker = {
           if ($r -le 0) { break }
           [void]$sha.TransformBlock($buf, 0, $r, $null, 0)
           $left -= $r
-          Prog ([int](100 * ($done - $left) / $done)) ((L 'Prüfen: {0:N0} / {1:N0} MB' 'Verifying: {0:N0} / {1:N0} MB') -f (($done - $left) / 1MB), ($done / 1MB))
+          Prog ([int](100 * ($done - $left) / $done)) ('Verifying: {0:N0} / {1:N0} MB' -f (($done - $left) / 1MB), ($done / 1MB))
         }
         [void]$sha.TransformFinalBlock((New-Object byte[] 0), 0, 0)
         $disk.Close()
-        if ([BitConverter]::ToString($sha.Hash) -ne $want) { throw (L 'PRÜFUNG FEHLGESCHLAGEN – Karte nicht verwenden, neu schreiben oder andere Karte nehmen.' 'VERIFY FAILED – do not use the card; write it again or use another card.') }
+        if ([BitConverter]::ToString($sha.Hash) -ne $want) { throw 'VERIFY FAILED – do not use the card; write it again or use another card.' }
       } finally {
         foreach ($l in $locks) { try { $l.Close() } catch { } }
         if ($offline) { try { Set-Disk -Number $n -IsOffline $false } catch { } }
       }
-      Prog 100 (L 'Fertig' 'Done')
-      Log (L 'FERTIG – Karte geprüft. Fragt Windows „Datenträger formatieren?“ → ABBRECHEN. Karte in den Orange Pi stecken, Strom an; der erste Start dauert 2–4 Minuten. Die ESP32 bringt die Node danach selbst auf den neuesten Stand.' 'DONE – card verified. If Windows asks to format the disk → CANCEL. Put the card into the Orange Pi and power on; the first start takes 2–4 minutes. The node then updates the ESP32 modems by itself.')
+      Log 'Card verified. Ejecting …'
+      Prog 100 'Ejecting the card …'
+      $ejected = $false
+      Start-Sleep -Seconds 2                      # Windows re-reads the new partition table first
+      $locks = @()
+      try {
+        foreach ($pt in @(Get-Partition -DiskNumber $n -ErrorAction SilentlyContinue)) {
+          $v = $pt | Get-Volume -ErrorAction SilentlyContinue
+          if ($v -and $v.Path) { try { $locks += [RavRawDisk]::LockDismount($v.Path.TrimEnd('\')) } catch { } }
+        }
+        [RavRawDisk]::Eject("\\.\PhysicalDrive$n")
+        $ejected = $true
+      } catch {
+        Log ('Could not eject the card automatically ({0}).' -f $_.Exception.Message)
+      } finally {
+        foreach ($l in $locks) { try { $l.Close() } catch { } }
+      }
+      Prog 100 'Done'
+      if ($ejected) {
+        Log 'DONE – card verified and ejected. You can remove it now. Put the card into the Orange Pi and power on; the first start takes 2–4 minutes. The node then updates the ESP32 modems by itself.'
+      } else {
+        Log 'DONE – card verified. Please eject it yourself ("Safely Remove Hardware" in the taskbar) before removing it. If Windows asks to format the disk → CANCEL. Put the card into the Orange Pi and power on; the first start takes 2–4 minutes.'
+      }
+      $sync.Ejected = $ejected
     }
     $sync.Ok = $true
   } catch {
-    Log ((L 'FEHLER: {0}' 'ERROR: {0}') -f $_.Exception.Message)
+    Log ('ERROR: {0}' -f $_.Exception.Message)
     $sync.Ok = $false
   } finally {
     $sync.Done = $true
@@ -196,6 +214,18 @@ public static class RavRawDisk {
       throw new IOException("Drive " + vol + " is in use – close Explorer windows and programs on the card");
     DeviceIoControl(h, FSCTL_DISMOUNT_VOLUME, IntPtr.Zero, 0, IntPtr.Zero, 0, out r, IntPtr.Zero);
     return h;
+  }
+  const uint IOCTL_STORAGE_MEDIA_REMOVAL = 0x002D4804, IOCTL_STORAGE_EJECT_MEDIA = 0x002D4808;
+  // like "Eject" in Explorer: allow removal, then eject the medium (the card reader stays, the card is gone)
+  public static void Eject(string disk) {
+    using (SafeFileHandle h = Open(disk, true)) {
+      uint r;
+      IntPtr p = Marshal.AllocHGlobal(1);
+      try { Marshal.WriteByte(p, 0); DeviceIoControl(h, IOCTL_STORAGE_MEDIA_REMOVAL, p, 1, IntPtr.Zero, 0, out r, IntPtr.Zero); }
+      finally { Marshal.FreeHGlobal(p); }
+      if (!DeviceIoControl(h, IOCTL_STORAGE_EJECT_MEDIA, IntPtr.Zero, 0, IntPtr.Zero, 0, out r, IntPtr.Zero))
+        throw new IOException("Windows error " + Marshal.GetLastWin32Error());
+    }
   }
 }
 "@
@@ -275,22 +305,22 @@ $title.Location = New-Object Drawing.Point(16, 12); $title.AutoSize = $true
 $form.Controls.Add($title)
 
 $ver = New-Object Windows.Forms.Label
-$ver.Text = (T 'Suche neueste Version auf GitHub …' 'Looking for the newest version on GitHub …')
+$ver.Text = 'Looking for the newest version on GitHub …'
 $ver.Location = New-Object Drawing.Point(18, 48); $ver.Size = New-Object Drawing.Size(590, 22)
 $form.Controls.Add($ver)
 
 $grp = New-Object Windows.Forms.GroupBox
-$grp.Text = (T '1. Was möchtest du flashen?' '1. What do you want to flash?')
+$grp.Text = '1. What do you want to flash?'
 $grp.Location = New-Object Drawing.Point(16, 78); $grp.Size = New-Object Drawing.Size(592, 128)
 $form.Controls.Add($grp)
 $rbSd = New-Object Windows.Forms.RadioButton
-$rbSd.Text = (T 'Orange Pi – SD-Karte schreiben (Node-Software)' 'Orange Pi – write the SD card (node software)')
+$rbSd.Text = 'Orange Pi – write the SD card (node software)'
 $rbSd.Location = New-Object Drawing.Point(14, 26); $rbSd.Size = New-Object Drawing.Size(560, 26); $rbSd.Checked = $true
 $rbA = New-Object Windows.Forms.RadioButton
-$rbA.Text = (T 'ESP32 A – 868 MHz (Core2021-HF, Meshtastic EU_868)' 'ESP32 A – 868 MHz (Core2021-HF, Meshtastic EU_868)')
+$rbA.Text = 'ESP32 A – 868 MHz (Core2021-HF, Meshtastic EU_868)'
 $rbA.Location = New-Object Drawing.Point(14, 58); $rbA.Size = New-Object Drawing.Size(560, 26)
 $rbB = New-Object Windows.Forms.RadioButton
-$rbB.Text = (T 'ESP32 B – 433 MHz (Core2021-LF, 70 cm / LR-Funk)' 'ESP32 B – 433 MHz (Core2021-LF, 70 cm / LR radio)')
+$rbB.Text = 'ESP32 B – 433 MHz (Core2021-LF, 70 cm / LR radio)'
 $rbB.Location = New-Object Drawing.Point(14, 90); $rbB.Size = New-Object Drawing.Size(560, 26)
 $grp.Controls.AddRange(@($rbSd, $rbA, $rbB))
 
@@ -302,7 +332,7 @@ $cmb.DropDownStyle = 'DropDownList'
 $cmb.Location = New-Object Drawing.Point(16, 240); $cmb.Size = New-Object Drawing.Size(480, 28)
 $form.Controls.Add($cmb)
 $btnR = New-Object Windows.Forms.Button
-$btnR.Text = (T 'Aktualisieren' 'Refresh')
+$btnR.Text = 'Refresh'
 $btnR.Location = New-Object Drawing.Point(504, 239); $btnR.Size = New-Object Drawing.Size(104, 30)
 $form.Controls.Add($btnR)
 
@@ -312,13 +342,13 @@ $hint.ForeColor = [Drawing.Color]::DimGray
 $form.Controls.Add($hint)
 
 $btnGo = New-Object Windows.Forms.Button
-$btnGo.Text = (T '3. Flashen' '3. Flash')
+$btnGo.Text = '3. Flash'
 $btnGo.Font = New-Object Drawing.Font('Segoe UI', 11, [Drawing.FontStyle]::Bold)
 $btnGo.Location = New-Object Drawing.Point(16, 346); $btnGo.Size = New-Object Drawing.Size(200, 40)
 $btnGo.Enabled = $false
 $form.Controls.Add($btnGo)
 $btnX = New-Object Windows.Forms.Button
-$btnX.Text = (T 'Abbrechen' 'Cancel')
+$btnX.Text = 'Cancel'
 $btnX.Location = New-Object Drawing.Point(226, 346); $btnX.Size = New-Object Drawing.Size(120, 40)
 $btnX.Enabled = $false
 $form.Controls.Add($btnX)
@@ -335,7 +365,7 @@ $log.Location = New-Object Drawing.Point(16, 450); $log.Size = New-Object Drawin
 $log.Font = New-Object Drawing.Font('Consolas', 9)
 $form.Controls.Add($log)
 $foot = New-Object Windows.Forms.Label
-$foot.Text = 'RavCom by Raviolimeister (RAV1805) · github.com/' + $Repo + (T ' · ohne Gewähr' ' · no warranty')
+$foot.Text = 'RavCom by Raviolimeister (RAV1805) · github.com/' + $Repo + ' · no warranty'
 $foot.ForeColor = [Drawing.Color]::Gray
 $foot.Location = New-Object Drawing.Point(16, 568); $foot.Size = New-Object Drawing.Size(592, 22)
 $form.Controls.Add($foot)
@@ -346,17 +376,17 @@ function Update-Targets {
   $cmb.Items.Clear()
   $script:targets = @()
   if ($rbSd.Checked) {
-    $lblT.Text = (T '2. SD-Karte wählen (alles darauf wird gelöscht):' '2. Choose the SD card (everything on it is erased):')
+    $lblT.Text = '2. Choose the SD card (everything on it is erased):'
     $script:targets = @(Get-Cards)
-    $hint.Text = (T 'Karte in den Kartenleser stecken und „Aktualisieren“. Es werden nur Wechseldatenträger bis 256 GB angezeigt. Mindestens 8 GB.' 'Insert the card into the card reader and press "Refresh". Only removable disks up to 256 GB are shown. At least 8 GB.')
-    if (-not $isAdmin) { $hint.Text += (T ' Zum Schreiben braucht das Programm Administratorrechte – bitte über RavCom-Flasher.bat starten.' ' Writing needs administrator rights – please start via RavCom-Flasher.bat.') }
+    $hint.Text = 'Insert the card into the card reader and press "Refresh". Only removable disks up to 256 GB are shown. At least 8 GB.'
+    if (-not $isAdmin) { $hint.Text += ' Writing needs administrator rights – please start via RavCom-Flasher.bat.' }
   } else {
-    $lblT.Text = (T '2. COM-Port des ESP32 wählen:' '2. Choose the COM port of the ESP32:')
+    $lblT.Text = '2. Choose the COM port of the ESP32:'
     $script:targets = @(Get-Ports)
-    $hint.Text = (T 'USB-Kabel an die Buchse „COM“/„UART“ des ESP32-DevKit stecken (nicht „USB“) und „Aktualisieren“. Nur nötig für neue ESP32 – danach aktualisiert die Node sie selbst über die Pins. Auf die richtige Rolle achten: A = 868-MHz-Modul, B = 433-MHz-Modul.' 'Plug the USB cable into the "COM"/"UART" socket of the ESP32 DevKit (not "USB") and press "Refresh". Only needed for new ESP32s – afterwards the node updates them itself through the pins. Mind the role: A = 868 MHz module, B = 433 MHz module.')
+    $hint.Text = 'Plug the USB cable into the "COM"/"UART" socket of the ESP32 DevKit (not "USB") and press "Refresh". Only needed for new ESP32s – afterwards the node updates them itself through the pins. Mind the role: A = 868 MHz module, B = 433 MHz module.'
   }
   foreach ($t in $script:targets) { [void]$cmb.Items.Add($t.Text) }
-  if ($cmb.Items.Count -gt 0) { $cmb.SelectedIndex = 0 } else { [void]$cmb.Items.Add((T '(nichts gefunden)' '(nothing found)')); $cmb.SelectedIndex = 0 }
+  if ($cmb.Items.Count -gt 0) { $cmb.SelectedIndex = 0 } else { [void]$cmb.Items.Add('(nothing found)'); $cmb.SelectedIndex = 0 }
   Update-Go
 }
 
@@ -388,16 +418,21 @@ $timer.Add_Tick({
     $btnX.Enabled = $false
     $grp.Enabled = $true; $cmb.Enabled = $true; $btnR.Enabled = $true
     Update-Go
-    if ($s.Ok) { [Windows.Forms.MessageBox]::Show((T 'Fertig!' 'Done!'), 'RavCom Flasher', 'OK', 'Information') | Out-Null }
-    else { [Windows.Forms.MessageBox]::Show((T 'Es ist ein Fehler aufgetreten – siehe Protokoll.' 'Something went wrong – see the log.'), 'RavCom Flasher', 'OK', 'Error') | Out-Null }
+    if ($s.Ok) {
+      $m = 'Done!'
+      if ($s.Ejected) { $m = "Done! The SD card was verified and ejected.`n`nYou can remove it now." }
+      elseif ($s.Ejected -eq $false) { $m = "Done! The SD card was verified.`n`nIt could not be ejected automatically: please use `"Safely Remove Hardware`" before removing it." }
+      [Windows.Forms.MessageBox]::Show($m, 'RavCom Flasher', 'OK', 'Information') | Out-Null
+    }
+    else { [Windows.Forms.MessageBox]::Show('Something went wrong – see the log.', 'RavCom Flasher', 'OK', 'Error') | Out-Null }
   }
 })
 
 $btnGo.Add_Click({
   $t = $script:targets[$cmb.SelectedIndex]
-  $job = @{ Cache = $Cache; De = $de; Version = $script:rel.Version }
+  $job = @{ Cache = $Cache; Version = $script:rel.Version }
   if ($rbSd.Checked) {
-    $msg = (T "ALLE Daten auf dieser Karte werden gelöscht:`n`n{0}`n`nWirklich weitermachen?" "ALL data on this card will be erased:`n`n{0}`n`nReally continue?") -f $t.Text
+    $msg = "ALL data on this card will be erased:`n`n{0}`n`nReally continue?" -f $t.Text
     if ([Windows.Forms.MessageBox]::Show($msg, 'RavCom Flasher', 'YesNo', 'Warning') -ne 'Yes') { return }
     $job.Kind = 'sd'; $job.Disk = [int]$t.Key; $job.Url = $script:rel.Sd.Url; $job.Asset = $script:rel.Sd.Name; $job.Sha = $script:rel.Sd.Sha
   } else {
@@ -406,7 +441,7 @@ $btnGo.Add_Click({
     $job.Kind = 'esp'; $job.Role = $role; $job.Port = $t.Key; $job.Url = $f.Url; $job.Asset = $f.Name; $job.Sha = $f.Sha
   }
   $log.Clear()
-  $script:sync = [hashtable]::Synchronized(@{ Log = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList)); Pct = 0; Status = ''; Done = $false; Ok = $false; Cancel = $false })
+  $script:sync = [hashtable]::Synchronized(@{ Log = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList)); Pct = 0; Status = ''; Done = $false; Ok = $false; Cancel = $false; Ejected = $null })
   $rs = [runspacefactory]::CreateRunspace()
   $rs.Open()
   $script:ps = [powershell]::Create()
@@ -420,17 +455,17 @@ $btnGo.Add_Click({
   $timer.Start()
 })
 $btnX.Add_Click({ if ($script:sync) { $script:sync.Cancel = $true } })
-$form.Add_FormClosing({ param($s, $e) if ($script:running) { $e.Cancel = $true; [Windows.Forms.MessageBox]::Show((T 'Bitte warten, bis der Vorgang fertig ist (oder „Abbrechen“).' 'Please wait until the operation has finished (or press "Cancel").'), 'RavCom Flasher') | Out-Null } })
+$form.Add_FormClosing({ param($s, $e) if ($script:running) { $e.Cancel = $true; [Windows.Forms.MessageBox]::Show('Please wait until the operation has finished (or press "Cancel").', 'RavCom Flasher') | Out-Null } })
 
 $form.Add_Shown({
   $form.Refresh()
   try {
     $script:rel = Get-Release
-    $sdTxt = (T 'kein SD-Abbild im Release' 'no SD image in the release')
-    if ($script:rel.Sd) { $sdTxt = (T 'SD-Abbild {0} ({1:N0} MB)' 'SD image {0} ({1:N0} MB)') -f $script:rel.Sd.Version, ($script:rel.Sd.Size / 1MB) }
-    $ver.Text = (T 'Neueste Version: {0} · {1}' 'Newest version: {0} · {1}') -f $script:rel.Version, $sdTxt
+    $sdTxt = 'no SD image in the release'
+    if ($script:rel.Sd) { $sdTxt = 'SD image {0} ({1:N0} MB)' -f $script:rel.Sd.Version, ($script:rel.Sd.Size / 1MB) }
+    $ver.Text = 'Newest version: {0} · {1}' -f $script:rel.Version, $sdTxt
   } catch {
-    $ver.Text = (T 'GitHub nicht erreichbar – Internetverbindung prüfen und neu starten.' 'GitHub not reachable – check the internet connection and restart.')
+    $ver.Text = 'GitHub not reachable – check the internet connection and restart.'
     Add-Log $_.Exception.Message
   }
   Update-Targets

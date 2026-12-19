@@ -11,6 +11,8 @@
   is also practical over the USB console.
 - The message shown when the web app is switched off now points to the right place (app: Settings → Connection, or
   the start page of the node's admin interface).
+- **RavCom Flasher:** the write button stays usable when exactly one SD card or COM port is connected (before it
+  stayed grey); the flasher is now English only; after writing and verifying, the SD card is ejected automatically.
 
 ## 1.11.0
 
