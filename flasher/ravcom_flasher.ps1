@@ -347,12 +347,12 @@ function Update-Targets {
   $script:targets = @()
   if ($rbSd.Checked) {
     $lblT.Text = (T '2. SD-Karte wählen (alles darauf wird gelöscht):' '2. Choose the SD card (everything on it is erased):')
-    $script:targets = Get-Cards
+    $script:targets = @(Get-Cards)
     $hint.Text = (T 'Karte in den Kartenleser stecken und „Aktualisieren“. Es werden nur Wechseldatenträger bis 256 GB angezeigt. Mindestens 8 GB.' 'Insert the card into the card reader and press "Refresh". Only removable disks up to 256 GB are shown. At least 8 GB.')
     if (-not $isAdmin) { $hint.Text += (T ' Zum Schreiben braucht das Programm Administratorrechte – bitte über RavCom-Flasher.bat starten.' ' Writing needs administrator rights – please start via RavCom-Flasher.bat.') }
   } else {
     $lblT.Text = (T '2. COM-Port des ESP32 wählen:' '2. Choose the COM port of the ESP32:')
-    $script:targets = Get-Ports
+    $script:targets = @(Get-Ports)
     $hint.Text = (T 'USB-Kabel an die Buchse „COM“/„UART“ des ESP32-DevKit stecken (nicht „USB“) und „Aktualisieren“. Nur nötig für neue ESP32 – danach aktualisiert die Node sie selbst über die Pins. Auf die richtige Rolle achten: A = 868-MHz-Modul, B = 433-MHz-Modul.' 'Plug the USB cable into the "COM"/"UART" socket of the ESP32 DevKit (not "USB") and press "Refresh". Only needed for new ESP32s – afterwards the node updates them itself through the pins. Mind the role: A = 868 MHz module, B = 433 MHz module.')
   }
   foreach ($t in $script:targets) { [void]$cmb.Items.Add($t.Text) }
