@@ -12,6 +12,15 @@ two radio modems, the GPS, Wi-Fi, Bluetooth and USB and makes everything availab
 3. The node brings both ESP32 modems to the firmware that came with the node software (over the radio link,
    for modems with firmware 1.2.0 or later). Brand-new ESP32 boards are flashed once with the flasher over USB.
 
+## Updating
+
+- **From the app:** Settings → Updates → *Update node* (node software 1.12 or later).
+- **RavCom Flasher, tab Update:** *Node software*, then either the console cable (USB cable at the console socket;
+  the package is sent at up to 1.5 MBaud, about 1–2 minutes, checked with its checksum and sent again more slowly if
+  the line is not clean) or the network (`192.168.7.1` over the Pi's USB-C socket, `10.42.0.1` over the hotspot).
+  The same tab updates an ESP32 over USB without erasing its saved settings.
+- **Web interface:** upload `LR2021-Node-update-….tar.gz` under *Update*.
+
 ## Connecting
 
 | Way | Address | Note |

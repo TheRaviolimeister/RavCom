@@ -47,6 +47,8 @@ The app updates itself from there, the node updates its ESP32 modems by itself.
 2. Choose **Orange Pi – SD card**, pick the card, press *Flash*. The newest node software is downloaded and verified.
 3. New ESP32 boards only: choose **ESP32 A – 868 MHz** or **ESP32 B – 433 MHz**, plug the USB cable into the
    DevKit's "COM"/"UART" socket, pick the COM port, press *Flash*. Later updates are done by the node itself.
+   Tab **Update** brings an existing node (over the console cable or the network) or an ESP32 (over USB) to the
+   newest version and keeps all settings; tab **Settings** has passwords, console speed and light/dark mode.
 4. Install the app, connect to the node (Bluetooth or Wi-Fi "RavCom-xxxx", default password `lr2021node`) and open
    **Settings → Guide**. Set your own password under **Settings → Security**.
 

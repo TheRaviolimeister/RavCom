@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.12.1
+
+- **RavCom Flasher 2.0** with tabs *Flash*, *Update* and *Settings* and a light and dark mode (or like Windows).
+  *Update* brings an existing node to the newest node software over the console cable or the network, and an ESP32
+  over USB to the newest firmware while keeping its saved settings (*Flash* writes everything and resets them).
+  Over the console cable the package goes at up to 1.5 MBaud as raw data instead of text: about 1–2 minutes instead
+  of about 15, checked with its checksum and sent again more slowly if the line is not clean. *Settings* holds the
+  node login, the web admin password, the console speed and an own node address.
+
 ## 1.12.0
 
 - **File speed for LR radio 70 cm** (Settings → LR radio 70 cm → File speed): pictures and files can go
