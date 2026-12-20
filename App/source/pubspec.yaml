@@ -1,7 +1,7 @@
 name: lr2021_app
 description: LR2021 Node – Steuerung, Meshtastic-Chat, MeshCore, eigener 70-cm-Funk.
 publish_to: 'none'
-version: 1.12.1+32
+version: 1.12.2+33
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
