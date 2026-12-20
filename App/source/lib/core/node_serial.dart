@@ -51,8 +51,20 @@ class NodeSerialLink {
     return l._channel(role == 'A' ? 1 : 2);
   }
 
-  static Future<NodeSerialLink> open(PortChoice port, {bool bluetooth = false, void Function(String)? log}) async {
+  static final Map<String, Future<NodeSerialLink>> _opening = {};
+
+  static Future<NodeSerialLink> open(PortChoice port, {bool bluetooth = false, void Function(String)? log}) {
+    // A und B teilen sich einen Port: läuft schon ein Verbindungsaufbau, auf diesen warten
     final k = _key(port, bluetooth);
+    final pending = _opening[k];
+    if (pending != null) return pending;
+    final f = _open(k, port, bluetooth, log);
+    _opening[k] = f;
+    f.whenComplete(() => _opening.remove(k)).ignore();
+    return f;
+  }
+
+  static Future<NodeSerialLink> _open(String k, PortChoice port, bool bluetooth, void Function(String)? log) async {
     var l = _links[k];
     if (l == null || l._closed) {
       final raw = bluetooth ? await openBluetooth(port) : await openUsb(port, baud: 115200);
@@ -94,13 +106,17 @@ class NodeSerialLink {
     Future<void> send(String s) => _raw.write(Uint8List.fromList(latin1.encode(s)));
     try {
       // 1) Läuft die Brücke schon (Bluetooth immer; Kabel z. B. nach Neustart der App)?
-      await _raw.write(Uint8List.fromList([0x7F, 0x50, 0x00]));
+      //    Vorne 0x00: beendet einen halben Rahmen, der von einer abgebrochenen Sitzung übrig ist
+      await _raw.write(Uint8List.fromList([0x00, 0x7F, 0x50, 0x00]));
       if (await waitFor(() => _hasPong(bytes), Duration(milliseconds: bluetooth ? 4000 : 700))) {
         if (!bluetooth) log?.call(tr('Node-Kabel: Brücke lief schon'));
       } else if (bluetooth) {
         throw Exception(tr('Die Node antwortet nicht über Bluetooth. Läuft dort lr2021d 1.2 oder neuer?'));
       } else {
-        // 2) Konsole: laufendes Programm abbrechen, Zustand erkennen
+        // 2) Konsole: eine hängende Brücke beenden (sonst hält jede Eingabe sie am Leben),
+        //    laufendes Programm abbrechen, Zustand erkennen
+        await _raw.write(Uint8List.fromList([0x00, 0x7F, 0x51, 0x00]));
+        await Future<void>.delayed(const Duration(milliseconds: 300));
         text.clear();
         await send('\x03\r');
         await waitFor(() => RegExp(r'(login:|[#\$] ?$)').hasMatch(tail().trimRight()), const Duration(seconds: 3));
@@ -138,7 +154,7 @@ class NodeSerialLink {
         }
         log?.call(tr('Node-Kabel: Brücke gestartet'));
         bytes.clear();
-        await _raw.write(Uint8List.fromList([0x7F, 0x50, 0x00]));
+        await _raw.write(Uint8List.fromList([0x00, 0x7F, 0x50, 0x00]));
         await waitFor(() => _hasPong(bytes), const Duration(milliseconds: 700));
       }
       bridgeVersion = _pongVersion(bytes) ?? '1';

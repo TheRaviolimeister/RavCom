@@ -8,6 +8,9 @@
   Over the console cable the package goes at up to 1.5 MBaud as raw data instead of text: about 1–2 minutes instead
   of about 15, checked with its checksum and sent again more slowly if the line is not clean. *Settings* holds the
   node login, the web admin password, the console speed and an own node address.
+- **Node cable:** the app connects again when the bridge on the node was left running by an app that was closed in
+  the middle of a transfer (before, every new attempt kept it alive and the connection never came up). Modems A and B
+  no longer open the cable at the same time ("access denied").
 
 ## 1.12.0
 
