@@ -7,6 +7,10 @@
   time so far and time left, the radio settings and, for resends, the round and the missing parts. Afterwards it shows
   the result for a few seconds (sent to / received from whom, size, time). Switch: Settings → I²C devices → display →
   *Show file transfers* (on by default). Node software 1.8.1.
+- **New look for all display pages:** small symbols (antenna, signal bars, battery, envelope, Wi-Fi, GPS satellite,
+  sensor icons) and gentle motion: a packet travelling through a little mesh on the overview, a blinking colon and a
+  seconds bar on the clock, a "listening" wave per modem on the radio page that jumps when a packet comes in, long
+  messages scroll, and pages slide in from the side. A dotted line under the title fills up until the next page.
 
 ## 1.12.1
 

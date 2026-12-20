@@ -606,8 +606,7 @@ class I2cHub:
                 continue
             try:
                 if s.kind == "display":
-                    s.next = now + 0.2
-                    s.drv.tick(self.bus, not s.ready)
+                    s.next = now + (s.drv.tick(self.bus, not s.ready) or 0.2)    # beim Gleiten schneller
                 else:
                     if not s.ready:
                         s.drv.init()

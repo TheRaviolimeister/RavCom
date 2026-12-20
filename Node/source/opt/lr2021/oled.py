@@ -20,6 +20,9 @@ INIT_1306 = (0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x02, 0
              0xA4, 0xA6, 0x2E)
 INIT_1106 = (0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0xAD, 0x8B, 0xDA, 0x12, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6)
 BRIGHT = (0x01, 0x40, 0xCF)
+SLIDE_S = 0.45                             # Dauer des Gleitens beim Seitenwechsel
+MARQUEE = 14                               # Lauftext, Punkte je Sekunde
+ANIM = ("over", "clock", "msg", "radio", "conn", "xfer")   # Seiten mit Bewegung: bis 3 Bilder je Sekunde
 
 EN = {
     "Knoten": "nodes", "keine Nachricht": "no messages", "Uhr nicht gestellt": "clock not set", "Empfang": "received",
@@ -27,7 +30,7 @@ EN = {
     "keine Messwerte": "no readings", "App verbunden": "app connected", "App nicht verbunden": "no app connected",
     "kein Signal": "no signal", "sucht": "searching", "Nachricht": "Message", "privat": "private",
     "Verbindung": "Connection", "Funk": "Radio", "Messwerte": "Sensors", "Anzeige ok": "Display OK",
-    "Senden": "Sending", "Empfange": "Receiving", "Teile": "parts", "noch": "left",
+    "R": "N", "Senden": "Sending", "Empfange": "Receiving", "Teile": "parts", "noch": "left",
     "Gesendet": "Sent", "Empfangen": "Received", "bei": "at", "von": "from", "Dauer": "Time", "Runde": "Round",
     "fehlen": "missing", "wartet auf Antwort": "waiting for an answer", "Ankündigung": "announcing",
     "Verbindung abgerissen?": "connection lost?", "Nicht angekommen": "Not delivered", "an alle": "to all",
@@ -58,6 +61,11 @@ class Display:
         self.subs = 1
         self.xfer = None                   # Übertragung, die gerade gezeigt wird
         self.xfer_more = 0
+        self.frac = None                   # Anteil bis zum nächsten Seitenwechsel (Linie unter der Kopfzeile)
+        self.view = None
+        self.last_im = None
+        self.trans = None                  # (altes Bild, Beginn) während des Gleitens
+        self.im = None
 
     def configure(self, dev):
         self.dev, self.o = dev, dev.get("opts") or {}
@@ -184,7 +192,8 @@ class Display:
             if self.lit:
                 self.cmd(0xAE)
                 self.lit = False
-            return
+            self.view = self.trans = None
+            return None
         self._bright()
         dwell = max(2, int(self.o.get("page_s") or 6))
         if now < self.test_until:
@@ -204,14 +213,42 @@ class Display:
                 else:
                     self.page, self.sub = (self.page + 1) % len(self.pages), 0
             name = self.pages[self.page]
-        tick = int(now * 3) if name == "xfer" else int(now)       # Fortschritt: 3 Bilder je Sekunde
-        key = (nodelang.lang(), name, self.page, self.sub, tick, len(self.hub.msgs))
-        if key != self.drawn or self.frame is None:          # höchstens einmal je Sekunde neu zeichnen
-            self.drawn = key
-            self.show(self.render(name))
+        rotating = name in self.pages and name != "xfer" and now >= self.msg_until and \
+            (len(self.pages) > 1 or self.subs > 1)
+        self.frac = (now - self.page_at) / dwell if rotating else None
+        view = (name, self.page if name in self.pages else -1, self.sub)
+        if (self.view is not None and view != self.view and self.lit and self.last_im is not None
+                and name != "test" and self.o.get("slide", True)):
+            self.trans = (self.last_im, now)
+        self.view = view
+        if self.trans:
+            from PIL import Image
+            old, t0 = self.trans
+            k = min(1.0, (now - t0) / SLIDE_S)
+            new = self.render(name)
+            if k >= 1.0:
+                self.trans = None
+                im = new
+            else:
+                x = int(W * k * k * (3 - 2 * k))
+                im = Image.new("1", (W, H), 0)
+                im.paste(old, (-x, 0))
+                im.paste(new, (W - x, 0))
+            self.drawn = None
+            self.show(im)
+            self.last_im = new
+        else:
+            tick = int(now * 3) if name in ANIM else int(now)
+            key = (nodelang.lang(), name, self.page, self.sub, tick, len(self.hub.msgs), int(self.frac * 32)
+                   if self.frac is not None else -1)
+            if key != self.drawn or self.frame is None:
+                self.drawn = key
+                self.last_im = self.render(name)
+                self.show(self.last_im)
         if not self.lit:
             self.cmd(0xAF)
             self.lit = True
+        return 0.03 if self.trans else None
 
     # ------------------------------------------------------------ Zeichnen
     def tr(self, s):
@@ -232,6 +269,7 @@ class Display:
         im = Image.new("1", (W, H), 0)
         d = ImageDraw.Draw(im)
         d.fontmode = "1"
+        self.im = im
         self.subs = 1
         getattr(self, "_p_" + name)(d)
         return im
@@ -268,13 +306,57 @@ class Display:
             lines.append(cur)
         return lines or [""]
 
-    def head(self, d, title, right=""):
+    def marquee(self, d, x, y, s, font, w):
+        """Zu langer Text läuft langsam durch (Pause am Anfang und am Ende), sonst normal."""
+        s = "".join(c for c in str(s).replace("\n", " ") if ord(c) < 0x2500 and c >= " ")
+        tw = d.textlength(s, font=font)
+        if tw <= w:
+            d.text((x, y), s, font=font, fill=1)
+            return
+        from PIL import Image, ImageDraw
+        span = tw - w + 2
+        cyc = 2.0 + span / MARQUEE + 1.5
+        t = mono() % cyc
+        off = 0 if t < 2.0 else min(span, (t - 2.0) * MARQUEE)
+        strip = Image.new("1", (w, 14), 0)
+        sd = ImageDraw.Draw(strip)
+        sd.fontmode = "1"
+        sd.text((-int(off), 0), s, font=font, fill=1)
+        self.im.paste(strip, (x, y))
+
+    def head(self, d, title, right="", icon=None, reserve=0):
         f = self.font(10, True)
+        x = 0
+        if icon:
+            icon(d, 0, 1)
+            x = 13
         rw = d.textlength(right, font=self.font(10)) if right else 0
-        d.text((0, -1), self.fit(d, title, f, W - rw - 4), font=f, fill=1)
+        d.text((x, -1), self.fit(d, title, f, W - rw - 4 - x - reserve), font=f, fill=1)
         if right:
             d.text((W - rw, -1), right, font=self.font(10), fill=1)
-        d.line((0, 12, W - 1, 12), fill=1)
+        if self.frac is None:
+            d.line((0, 12, W - 1, 12), fill=1)
+        else:
+            # bis zum nächsten Seitenwechsel füllt sich die gepunktete Linie unter der Kopfzeile
+            n = int(W * max(0.0, min(1.0, self.frac)))
+            for px in range(n, W, 2):
+                d.point((px, 12), fill=1)
+            if n:
+                d.line((0, 12, n - 1, 12), fill=1)
+        return rw
+
+    def dots(self, d, right_w):
+        """Unterseiten als Punkte in der Kopfzeile, links neben der Uhrzeit."""
+        if self.subs < 2:
+            return
+        n = min(self.subs, 6)
+        x0 = W - right_w - 4 - n * 5
+        for i in range(n):
+            x = x0 + i * 5
+            if i == min(self.sub, n - 1):
+                d.rectangle((x, 4, x + 2, 6), fill=1)
+            else:
+                d.point((x + 1, 5), fill=1)
 
     def hm(self, t=None):
         if t is None and not CLOCK.trusted:
@@ -286,37 +368,154 @@ class Display:
         s = self.hub.box.settings
         return (s.get("mesh") or {}).get("long") or s.get("name") or "RavCom"
 
+    def ago(self, t):
+        s = max(0, int(mono() - t))
+        return "%d s" % s if s < 60 else "%d min" % (s // 60) if s < 3600 else "%d h" % (s // 3600)
+
+    @staticmethod
+    def level(rssi):
+        return sum(1 for th in (-122, -112, -102, -90, -75) if rssi >= th)
+
+    # ------------------------------------------------------------ Symbole (je etwa 10 × 10 Punkte)
+    def ic_antenna(self, d, x, y):
+        d.line((x + 4, y + 3, x + 4, y + 10), fill=1)
+        d.polygon([(x + 1, y + 10), (x + 7, y + 10), (x + 4, y + 6)], outline=1)
+        a = int(mono() * 2) % 3                         # Wellen pulsieren
+        for i in range(a + 1):
+            r = 2 + i * 2
+            d.arc((x + 4 - r, y + 3 - r, x + 4 + r, y + 3 + r), 210, 330, fill=1)
+
+    def ic_env(self, d, x, y, inv=False):
+        if inv:
+            d.rectangle((x, y + 1, x + 10, y + 9), fill=1)
+            d.line([(x, y + 1), (x + 5, y + 6), (x + 10, y + 1)], fill=0)
+        else:
+            d.rectangle((x, y + 1, x + 10, y + 9), outline=1)
+            d.line([(x, y + 1), (x + 5, y + 6), (x + 10, y + 1)], fill=1)
+
+    def ic_signal(self, d, x, y, lvl):
+        for i in range(5):
+            h = 2 + i * 2
+            bx = x + i * 3
+            if i < lvl:
+                d.rectangle((bx, y + 10 - h, bx + 1, y + 10), fill=1)
+            else:
+                d.point((bx, y + 10), fill=1)
+
+    def ic_batt(self, d, x, y, pct):
+        d.rectangle((x, y + 2, x + 14, y + 9), outline=1)
+        d.rectangle((x + 15, y + 4, x + 16, y + 7), fill=1)
+        if pct is not None:
+            n = int(12 * max(0, min(100, pct)) / 100 + 0.5)
+            if n:
+                d.rectangle((x + 2, y + 4, x + 1 + n, y + 7), fill=1)
+
+    def ic_clock(self, d, x, y):
+        d.ellipse((x, y, x + 10, y + 10), outline=1)
+        a = time.time() % 60 / 60 * 6.2832               # Sekundenzeiger
+        import math
+        d.line((x + 5, y + 5, x + 5 + round(4 * math.sin(a)), y + 5 - round(4 * math.cos(a))), fill=1)
+
+    def ic_wifi(self, d, x, y, animate=True):
+        d.rectangle((x + 4, y + 9, x + 5, y + 10), fill=1)
+        a = 1 + int(mono() * 2) % 3 if animate else 3
+        for i in range(1, 4):
+            if i <= a:
+                r = i * 3
+                d.arc((x + 5 - r, y + 10 - r, x + 5 + r, y + 10 + r), 225, 315, fill=1)
+
+    def ic_globe(self, d, x, y):
+        d.ellipse((x, y, x + 10, y + 10), outline=1)
+        d.ellipse((x + 3, y, x + 7, y + 10), outline=1)
+        d.line((x, y + 5, x + 10, y + 5), fill=1)
+
+    def ic_sat(self, d, x, y, on=True):
+        if not on:
+            return
+        d.rectangle((x + 3, y + 3, x + 7, y + 7), fill=1)
+        d.rectangle((x, y + 4, x + 2, y + 6), outline=1)
+        d.rectangle((x + 8, y + 4, x + 10, y + 6), outline=1)
+        d.line((x + 5, y + 8, x + 5, y + 10), fill=1)
+
+    def ic_phone(self, d, x, y):
+        d.rounded_rectangle((x + 2, y, x + 8, y + 10), radius=1, outline=1)
+        d.point((x + 5, y + 8), fill=1)
+
+    def ic_sensor(self, d, x, y, k):
+        if k == "temp":
+            d.ellipse((x + 2, y + 6, x + 6, y + 10), fill=1)
+            d.rectangle((x + 3, y, x + 5, y + 7), outline=1)
+        elif k == "hum":
+            d.polygon([(x + 4, y), (x, y + 6), (x + 4, y + 10), (x + 8, y + 6)], fill=1)
+        elif k == "press":
+            d.arc((x, y + 1, x + 10, y + 11), 180, 360, fill=1)
+            d.line((x + 5, y + 6, x + 8, y + 2), fill=1)
+        elif k == "lux":
+            d.ellipse((x + 3, y + 3, x + 7, y + 7), fill=1)
+            for a, b, c, e in ((5, 0, 5, 1), (5, 9, 5, 10), (0, 5, 1, 5), (9, 5, 10, 5)):
+                d.line((x + a, y + b, x + c, y + e), fill=1)
+        elif k in ("volt", "curr"):
+            d.polygon([(x + 6, y), (x + 1, y + 6), (x + 5, y + 6), (x + 3, y + 10), (x + 9, y + 4), (x + 5, y + 4)],
+                      fill=1)
+        elif k == "pct":
+            self.ic_batt(d, x - 2, y, None)
+        else:
+            d.ellipse((x + 2, y + 2, x + 8, y + 8), outline=1)
+            d.point((x + 5, y + 5), fill=1)
+
+    # ------------------------------------------------------------ Seiten
     def _p_test(self, d):
         d.rectangle((0, 0, W - 1, H - 1), outline=1)
         d.text((W // 2, 20), "RavCom", font=self.font(20, True), fill=1, anchor="mm")
         d.text((W // 2, 42), self.tr("Anzeige ok"), font=self.font(12), fill=1, anchor="mm")
         d.text((W // 2, 55), "I²C 0x%02X" % self.dev["addr"], font=self.font(9), fill=1, anchor="mm")
 
+    def _mesh_art(self, d, x, y):
+        """Kleines Netz rechts oben: ein Paket wandert von Knoten zu Knoten."""
+        pts = [(x + 3, y + 15), (x + 12, y + 3), (x + 27, y + 7), (x + 22, y + 19), (x + 12, y + 13)]
+        edges = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 0), (1, 4), (4, 2)]
+        for a, b in edges:
+            d.line((pts[a], pts[b]), fill=1)
+        path = [0, 1, 4, 2, 3, 4]
+        t = mono() * 1.2 % len(path)
+        i, f = int(t), t - int(t)
+        a, b = pts[path[i]], pts[path[(i + 1) % len(path)]]
+        px, py = a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f
+        for k, (nx, ny) in enumerate(pts):
+            d.ellipse((nx - 2, ny - 2, nx + 2, ny + 2), fill=0, outline=1)
+        hot = pts[path[i]]
+        d.ellipse((hot[0] - 2, hot[1] - 2, hot[0] + 2, hot[1] + 2), fill=1)
+        d.ellipse((px - 1.5, py - 1.5, px + 1.5, py + 1.5), fill=1)
+
     def _p_over(self, d):
-        self.head(d, self.name(), self.hm())
+        self.head(d, self.name(), self.hm(), icon=self.ic_antenna)
         st = self.hub.box.mesh.status()
-        f = self.font(10)
-        d.text((0, 15), "%d" % st["nodes"], font=self.font(22, True), fill=1)
-        x = d.textlength("%d" % st["nodes"], font=self.font(22, True)) + 4
-        d.text((x, 26), self.tr("Knoten"), font=f, fill=1)
-        b = self.hub.battery()
-        if b:
-            s = "%.0f %%" % b[0] if b[0] is not None else "%.2f V" % b[1]
-            d.text((W, 26), s, font=f, fill=1, anchor="ra")
+        n = "%d" % st["nodes"]
+        big = self.font(22, True)
+        d.text((0, 14), n, font=big, fill=1)
+        d.text((d.textlength(n, font=big) + 4, 25), self.tr("Knoten"), font=self.font(10), fill=1)
+        self._mesh_art(d, 96, 14)
+        f = self.font(9)
         last = [v for v in self.hub.rx.values() if v]
+        b = self.hub.battery()
+        bw = 0
+        if b:
+            s = "%.0f%%" % b[0] if b[0] is not None else "%.2fV" % b[1]
+            bw = d.textlength(s, font=f) + 21
+            self.ic_batt(d, W - bw + 1, 39, b[0])
+            d.text((W, 39), s, font=f, fill=1, anchor="ra")
         if last:
             rssi, snr, t = max(last, key=lambda v: v[2])
-            s = "%s %.0f dBm · %s" % (self.tr("Empfang"), rssi, self.ago(t))
+            self.ic_signal(d, 0, 38, self.level(rssi))
+            s = "%.0f dBm · %s" % (rssi, self.ago(t))
         else:
+            self.ic_signal(d, 0, 38, 0)
             s = self.tr("nichts empfangen")
-        d.text((0, 41), self.fit(d, s, f), font=f, fill=1)
+        d.text((17, 39), self.fit(d, s, f, W - 19 - bw), font=f, fill=1)
         m = self.hub.msgs[-1] if self.hub.msgs else None
+        self.ic_env(d, 0, 52)
         s = "%s: %s" % (m["who"], m["text"]) if m and self._may(m) else self.tr("keine Nachricht")
-        d.text((0, 52), self.fit(d, s.replace("\n", " "), f), font=f, fill=1)
-
-    def ago(self, t):
-        s = max(0, int(mono() - t))
-        return "%d s" % s if s < 60 else "%d min" % (s // 60) if s < 3600 else "%d h" % (s // 3600)
+        self.marquee(d, 15, 51, s, f, W - 15)
 
     def _p_clock(self, d):
         if not CLOCK.trusted:
@@ -324,55 +523,97 @@ class Display:
             d.text((W // 2, 54), self.tr("Uhr nicht gestellt"), font=self.font(10), fill=1, anchor="mm")
             return
         t = self.local()
-        d.text((W // 2, 24), time.strftime("%H:%M", t), font=self.font(38, True), fill=1, anchor="mm")
+        big = self.font(36, True)
+        hh, mm = time.strftime("%H", t), time.strftime("%M", t)
+        cw = d.textlength(":", font=big)
+        tw = d.textlength(hh, font=big) + cw + d.textlength(mm, font=big)
+        x = (W - tw) / 2
+        d.text((x, 22), hh, font=big, fill=1, anchor="lm")
+        x += d.textlength(hh, font=big)
+        if t.tm_sec % 2 == 0:                            # Doppelpunkt blinkt im Sekundentakt
+            d.text((x, 22), ":", font=big, fill=1, anchor="lm")
+        d.text((x + cw, 22), mm, font=big, fill=1, anchor="lm")
+        # Sekunden: Punktreihe, die sich füllt
+        n = int((W - 2) * (t.tm_sec + time.time() % 1) / 60)
+        for px in range(0, W, 4):
+            d.point((px, 45), fill=1)
+        d.rectangle((0, 44, n, 46), fill=1)
         wd = self.tr(("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")[t.tm_wday])
-        d.text((W // 2, 56), "%s %s" % (wd, time.strftime("%d.%m.%Y", t)), font=self.font(11), fill=1, anchor="mm")
+        d.text((W // 2, 57), "%s  %s" % (wd, time.strftime("%d.%m.%Y", t)), font=self.font(10), fill=1, anchor="mm")
 
     def _may(self, m):
         return not m["dm"] or self.o.get("show_dm", True)
 
     def _p_msg(self, d):
         ms = [m for m in self.hub.msgs if self._may(m)]
+        new = mono() < self.msg_until and int(mono() * 2) % 2 == 0
+        env = (lambda dd, x, y: self.ic_env(dd, x, y, inv=new))
         if not ms:
-            self.head(d, self.tr("Nachricht"), self.hm())
+            self.head(d, self.tr("Nachricht"), self.hm(), icon=env)
             d.text((W // 2, 38), self.tr("keine Nachricht"), font=self.font(10), fill=1, anchor="mm")
             return
         m = ms[-1]
-        who = m["who"] + (" (%s)" % self.tr("privat") if m["dm"] else "")
-        self.head(d, who, self.hm(m["t"]) if CLOCK.trusted else "")
         f = self.font(10)
         lines = self.wrap(d, m["text"], f)
         per = 4
         self.subs = (len(lines) + per - 1) // per
         self.sub = min(self.sub, self.subs - 1)
+        who = m["who"] + (" (%s)" % self.tr("privat") if m["dm"] else "")
+        rw = self.head(d, who, self.hm(m["t"]) if CLOCK.trusted else "", icon=env,
+                       reserve=min(self.subs, 6) * 5 + 2 if self.subs > 1 else 0)
+        self.dots(d, rw)
         for i, ln in enumerate(lines[self.sub * per:(self.sub + 1) * per]):
             d.text((0, 14 + i * 12), ln, font=f, fill=1)
-        if self.sub + 1 < self.subs:
-            d.text((W, 51), "…", font=f, fill=1, anchor="ra")
+
+    def _wave(self, d, x0, x1, yc, amp, speed):
+        import math
+        ph = mono() * speed
+        prev = None
+        for x in range(x0, x1):
+            y = yc + amp * math.sin((x - x0) * 0.55 - ph) * math.sin(math.pi * (x - x0) / max(1, x1 - x0))
+            p = (x, round(y))
+            if prev:
+                d.line((prev, p), fill=1)
+            prev = p
 
     def _p_radio(self, d):
-        self.head(d, self.tr("Funk"), self.hm())
-        f, y = self.font(9), 14
+        self.head(d, self.tr("Funk"), self.hm(), icon=self.ic_antenna)
+        f, fb = self.font(9), self.font(10, True)
         radio = self.hub.box.settings.get("radio") or {}
-        for role in ("A", "B"):
+        for i, role in enumerate(("A", "B")):
+            y = 15 + i * 25
+            d.rectangle((0, y, 10, y + 10), fill=1)
+            d.text((5, y + 5), role, font=self.font(9, True), fill=0, anchor="mm")
             link = self.hub.box.hub.links.get(role)
-            c = radio.get(role) or {}
-            mhz = "%.3f MHz" % (c["freq_hz"] / 1e6) if c.get("freq_hz") else "–"
             if link is None or getattr(link, "port", None) is None:
-                d.text((0, y), "%s  %s" % (role, self.tr("nicht verbunden")), font=f, fill=1)
-                y += 25
+                d.text((15, y), self.tr("nicht verbunden"), font=f, fill=1)
                 continue
-            d.text((0, y), "%s  %s" % (role, mhz), font=self.font(9, True), fill=1)
+            c = radio.get(role) or {}
+            mhz = "%.3f" % (c["freq_hz"] / 1e6) if c.get("freq_hz") else "–"
+            d.text((15, y - 1), mhz, font=fb, fill=1)
+            mx = 15 + d.textlength(mhz, font=fb) + 2
+            d.text((mx, y + 1), "MHz", font=self.font(8), fill=1)
             v = self.hub.rx.get(role)
+            self.ic_signal(d, W - 14, y, self.level(v[0]) if v else 0)
+            # Empfänger hört: ruhige Welle, kurz nach einem Paket ausschlagend
+            wx = int(mx + d.textlength("MHz", font=self.font(8)) + 5)
+            fresh = v and mono() - v[2] < 3
+            if W - 18 - wx > 8:
+                self._wave(d, wx, W - 18, y + 5, 4 if fresh else 1.5, 9 if fresh else 4)
             n = self.hub.noise.get(role)
+            nw = 0
+            if n is not None:                            # Grundrauschen rechts
+                ns = "%s %.0f" % (self.tr("R"), n)
+                nw = d.textlength(ns, font=f) + 4
+                d.text((W, y + 11), ns, font=f, fill=1, anchor="ra")
             s = "%.0f dBm" % v[0] if v else "–"
-            if n is not None:
-                s += "  %s %.0f" % (self.tr("Rauschen"), n)
-            d.text((0, y + 12), self.fit(d, s, f), font=f, fill=1)
-            y += 25
+            if v and v[1] is not None:
+                s += " · SNR %.0f" % v[1]
+                if d.textlength(s, font=f) > W - 15 - nw:
+                    s = "%.0f · SNR %.0f" % (v[0], v[1])
+            d.text((15, y + 11), self.fit(d, s, f, W - 15 - nw), font=f, fill=1)
 
     def _p_sens(self, d):
-        self.head(d, self.tr("Messwerte"), self.hm())
         rows = []
         for s, v in self.hub.sensors():
             if s.dev["opts"].get("show", True) is False:
@@ -384,35 +625,45 @@ class Display:
                     t = ("%.*f %s" % (int(s.dev["opts"].get("digits", 1)), x, s.dev["opts"].get("unit") or "")).strip()
                 else:
                     t = UNITS[k][0] % x
-                rows.append((s.dev["name"] or s.dev["type"].upper(), t))
-        f = self.font(10)
+                rows.append((k, s.dev["name"] or s.dev["type"].upper(), t))
+        per = 4
+        self.subs = max(1, (len(rows) + per - 1) // per)
+        self.sub = min(self.sub, self.subs - 1)
+        rw = self.head(d, self.tr("Messwerte"), self.hm(), icon=lambda dd, x, y: self.ic_sensor(dd, x, y, "temp"),
+                       reserve=min(self.subs, 6) * 5 + 2 if self.subs > 1 else 0)
+        self.dots(d, rw)
+        f, fb = self.font(10), self.font(10, True)
         if not rows:
             d.text((W // 2, 38), self.tr("keine Messwerte"), font=f, fill=1, anchor="mm")
             return
-        per = 4
-        self.subs = (len(rows) + per - 1) // per
-        self.sub = min(self.sub, self.subs - 1)
-        for i, (n, t) in enumerate(rows[self.sub * per:(self.sub + 1) * per]):
-            tw = d.textlength(t, font=f)
-            d.text((0, 14 + i * 12), self.fit(d, n, f, W - tw - 4), font=f, fill=1)
-            d.text((W - tw, 14 + i * 12), t, font=f, fill=1)
+        for i, (k, n, t) in enumerate(rows[self.sub * per:(self.sub + 1) * per]):
+            y = 14 + i * 12
+            self.ic_sensor(d, 0, y + 1, k)
+            tw = d.textlength(t, font=fb)
+            d.text((13, y), self.fit(d, n, f, W - tw - 17), font=f, fill=1)
+            d.text((W - tw, y), t, font=fb, fill=1)
 
     def _p_conn(self, d):
-        self.head(d, self.tr("Verbindung"), self.hm())
+        self.head(d, self.tr("Verbindung"), self.hm(), icon=lambda dd, x, y: self.ic_wifi(dd, x, y - 1, False))
         box = self.hub.box
         f = self.font(10)
         gps = getattr(box.hub, "gps", None)
         fix = getattr(gps, "fix", None) or {}
         if gps is None or getattr(gps, "port", None) is None:
-            g = "GPS: " + self.tr("nicht verbunden")
+            g, sat = "GPS: " + self.tr("nicht verbunden"), False
         elif fix.get("valid"):
-            g = "GPS: ok" + (", %d Sat." % fix["sats"] if isinstance(fix.get("sats"), int) else "")
+            g, sat = "GPS: ok" + (", %d Sat." % fix["sats"] if isinstance(fix.get("sats"), int) else ""), True
         else:
-            g = "GPS: " + self.tr("sucht")
-        rows = ["WLAN %s" % getattr(box.node, "ssid", "–"), "10.42.0.1", g,
-                self.tr("App verbunden") if box.clients else self.tr("App nicht verbunden")]
-        for i, s in enumerate(rows):
-            d.text((0, 14 + i * 12), self.fit(d, s, f), font=f, fill=1)
+            g, sat = "GPS: " + self.tr("sucht"), int(mono() * 2) % 2 == 0      # blinkt, solange es sucht
+        app = bool(box.clients)
+        rows = [(lambda dd, x, y: self.ic_wifi(dd, x, y), "WLAN %s" % getattr(box.node, "ssid", "–")),
+                (self.ic_globe, "10.42.0.1"),
+                (lambda dd, x, y: self.ic_sat(dd, x, y, sat), g),
+                (self.ic_phone, self.tr("App verbunden") if app else self.tr("App nicht verbunden"))]
+        for i, (ic, s) in enumerate(rows):
+            y = 14 + i * 12
+            ic(d, 0, y + 1)
+            d.text((14, y), self.fit(d, s, f, W - 14), font=f, fill=1)
 
     # ------------------------------------------------------------ Dateiübertragung
     @staticmethod
