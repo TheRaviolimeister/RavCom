@@ -464,6 +464,8 @@ class _I2cEditPageState extends State<I2cEditPage> {
               {for (final s in const [3, 6, 10, 20, 60]) s: tr('{0} s', [s])}, (v) => _o['page_s'] = v),
           _switch('msg_now', tr('Neue Nachricht sofort zeigen'), true),
           _switch('show_dm', tr('Auch private Nachrichten zeigen'), true),
+          _switch('xfer', tr('Dateiübertragung anzeigen'), true,
+              sub: tr('Während eine Datei über LR-Funk gesendet oder empfangen wird, bleibt das Display auf dem Fortschritt stehen: Prozent, Teile, Laufzeit und Restzeit, danach kurz das Ergebnis.')),
         ]),
       ),
       const SizedBox(height: 12),

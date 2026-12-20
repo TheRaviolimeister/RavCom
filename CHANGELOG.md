@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.12.2
+
+- **Display shows file transfers:** while the node sends or receives a file over LR radio, the I²C display stops
+  changing pages and shows the progress: percent, a bar with one box per part (missing parts stay empty), parts done,
+  time so far and time left, the radio settings and, for resends, the round and the missing parts. Afterwards it shows
+  the result for a few seconds (sent to / received from whom, size, time). Switch: Settings → I²C devices → display →
+  *Show file transfers* (on by default). Node software 1.8.1.
+
 ## 1.12.1
 
 - **RavCom Flasher 2.0** with tabs *Flash*, *Update* and *Settings* and a light and dark mode (or like Windows).

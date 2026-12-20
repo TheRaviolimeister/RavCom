@@ -431,6 +431,8 @@ class Job:
         self.result = None
         self.chan = ""                  # Funkwerte, mit denen gerade gesendet wird (Anzeige in der App)
         self.eta = None                 # geschätzte Restzeit der ersten Runde in s
+        self.started = None             # mono() bei Beginn des Sendens (Anzeige)
+        self.ended = None               # mono() bei Ende
 
     def public(self):
         d = {"id": self.id, "kind": self.kind, "role": self.role, "state": self.state, "info": self.info,
@@ -463,6 +465,7 @@ class Mailbox:
         self.resp = {r: queue.Queue() for r in hub.links}
         self.jobs = []
         self.inx = {}
+        self.in_done = []               # zuletzt vollständig empfangene Dateien (Anzeige)
         self.done_x = {}
         self.seen = {}
         self.quiet_until = {r: 0.0 for r in hub.links}
@@ -944,7 +947,7 @@ class Mailbox:
         if x is None:
             x = {"xkey": xkey, "role": role, "key": key, "who": who, "xfer": xfer, "count": count, "size": size,
                  "parts": {}, "name": "", "mime": "", "nacks": 0, "timer": None, "announced": False,
-                 "started": mono()}
+                 "started": mono(), "last": mono(), "first": None}
             self.inx[xkey] = x
         return x
 
@@ -982,6 +985,8 @@ class Mailbox:
             if c["idx"] == 0:
                 x["name"], x["mime"] = c["name"] or "", c["mime"] or ""
             x["parts"][c["idx"]] = c["data"]
+            x["last"] = mono()
+            x["first"] = x["first"] or mono()
             x["nacks"] = 0
             self._hold(role, 15)
             if len(x["parts"]) >= x["count"]:
@@ -1020,6 +1025,10 @@ class Mailbox:
         except OSError as e:
             log.warning("Datei speichern: %s", e)
         log.info("Datei von %s vollständig: %s (%d B)", x["who"], x["name"], len(data))
+        with self.lock:
+            self.in_done = [d for d in self.in_done if mono() - d["end"] < 60][-3:] + [
+                {"who": x["who"], "name": x["name"], "size": len(data), "count": x["count"], "start": x["started"],
+                 "end": mono()}]
         self._respond(x["role"], self._ack_pkt(x["xfer"], True, []))
         with self.lock:
             if not any(o["role"] == x["role"] for o in self.inx.values()):
@@ -1070,6 +1079,7 @@ class Mailbox:
                     self.busy.add(role)
                     try:
                         if job.kind == "file":
+                            job.started = mono()
                             self._run_file(job)
                         elif job.kind == "scan":
                             self._run_scan(job)
@@ -1379,11 +1389,50 @@ class Mailbox:
 
     def _finish_job(self, job, state, info):
         job.finished_at = time.time()
+        job.ended = mono()
         if state == "fertig":
             job.progress = 1.0
         self._set(job, state, info)
         self._persist(job)
         log.info("Auftrag %s: %s – %s", job.id, state, info)
+
+    def transfers(self, keep=12.0):
+        """Laufende und gerade beendete Dateiübertragungen für die Anzeige (Display), neueste zuerst."""
+        now, out = mono(), []
+        with self.lock:
+            for j in self.jobs:
+                if j.kind != "file" or j.started is None or (j.ended is not None and now - j.ended > keep):
+                    continue
+                n = len(j.chunks) or 1
+                out.append({
+                    "dir": "out", "role": j.role, "name": j.params.get("name") or "", "size": len(j.data), "count": n,
+                    "have": sorted(j.sent), "done": len(j.sent), "progress": j.progress, "start": j.started,
+                    "elapsed": (j.ended or now) - j.started, "eta": j.eta if j.round == 0 else None,
+                    "state": j.state, "info": j.info, "round": j.round, "chan": j.chan,
+                    "missing": sum(j.missing_by.values()), "peers": list(j.acked_by),
+                    "end": j.ended, "ok": j.state == "fertig" if j.ended is not None else None})
+            for x in self.inx.values():
+                if not x["parts"] or now - x["last"] > 45:
+                    continue
+                got = len(x["parts"])
+                eta = None
+                if x["first"] and got >= 3 and x["last"] > x["first"]:
+                    rate = (got - 1) / (x["last"] - x["first"])
+                    eta = max(0, (x["count"] - got) / rate - (now - x["last"]))
+                out.append({
+                    "dir": "in", "role": x["role"], "name": x["name"], "size": x["size"], "count": x["count"],
+                    "have": sorted(x["parts"]), "done": got, "progress": got / max(1, x["count"]), "start": x["started"],
+                    "elapsed": now - x["started"], "eta": eta, "state": "", "info": "", "round": 0, "chan": "",
+                    "missing": x["count"] - got, "peers": [x["who"]], "end": None, "ok": None,
+                    "stalled": now - x["last"] > 12})
+            for d in self.in_done:
+                if now - d["end"] <= keep:
+                    out.append({"dir": "in", "role": "", "name": d["name"], "size": d["size"], "count": d["count"],
+                                "have": list(range(d["count"])), "done": d["count"], "progress": 1.0,
+                                "start": d["start"], "elapsed": d["end"] - d["start"], "eta": 0, "state": "", "info": "",
+                                "round": 0, "chan": "", "missing": 0, "peers": [d["who"]], "end": d["end"], "ok": True})
+        out.sort(key=lambda t: (t["end"] is not None, -(t["end"] or t["start"])))
+        return out
 
     def cancel(self, job_id):
         with self.lock:

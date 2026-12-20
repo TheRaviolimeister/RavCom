@@ -1068,7 +1068,7 @@ class _FeatureGuideSection extends StatelessWidget {
             tr('Im Chat sendet der Notruf-Knopf deine Position mit MGRS-Koordinaten an alle.'),
             [_Link(tr('Chat öffnen'), () => tab(0))]),
         item(Icons.memory, tr('Display, Sensoren und Uhr (I²C)'),
-            tr('Geräte an den I²C-Buchsen werden gesucht und erkannt. Das Display zeigt Status, Nachrichten oder Messwerte, Sensoren können ins Mesh gesendet werden.'),
+            tr('Geräte an den I²C-Buchsen werden gesucht und erkannt. Das Display zeigt Status, Nachrichten oder Messwerte und während einer Dateiübertragung den Fortschritt mit Restzeit, Sensoren können ins Mesh gesendet werden.'),
             [_Link(tr('I²C-Geräte einrichten'), () => app.openSettings('i2c'))]),
         item(Icons.translate, tr('Sprache'),
             tr('Deutsch oder Englisch – gilt für die App und alles, was die Node anzeigt oder meldet.'),

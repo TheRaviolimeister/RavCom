@@ -1209,6 +1209,9 @@ const Map<String, String> enTexts = {
   'Nachts ausschalten': 'Switch off at night',
   'Name (z. B. Außen, Akku)': 'Name (e.g. outside, battery)',
   'Neue Nachricht sofort zeigen': 'Show new messages at once',
+  'Dateiübertragung anzeigen': 'Show file transfers',
+  'Während eine Datei über LR-Funk gesendet oder empfangen wird, bleibt das Display auf dem Fortschritt stehen: Prozent, Teile, Laufzeit und Restzeit, danach kurz das Ergebnis.':
+      'While a file is sent or received over LR radio, the display stays on the progress: percent, parts, time so far and time left, then briefly the result.',
   'Neues Gerät einrichten': 'Set up a new device',
   'Niedrigstes Byte zuerst (Little Endian)': 'Lowest byte first (little endian)',
   'Noch kein Gerät eingerichtet. Gerät anstecken, auf das Plus tippen und suchen lassen.':
@@ -1439,8 +1442,8 @@ const Map<String, String> enTexts = {
       'In the chat the emergency button sends your position with MGRS coordinates to everyone.',
   'Display, Sensoren und Uhr (I²C)':
       'Display, sensors and clock (I²C)',
-  'Geräte an den I²C-Buchsen werden gesucht und erkannt. Das Display zeigt Status, Nachrichten oder Messwerte, Sensoren können ins Mesh gesendet werden.':
-      'Devices on the I²C sockets are searched for and recognised. The display shows status, messages or readings, sensor values can be sent into the mesh.',
+  'Geräte an den I²C-Buchsen werden gesucht und erkannt. Das Display zeigt Status, Nachrichten oder Messwerte und während einer Dateiübertragung den Fortschritt mit Restzeit, Sensoren können ins Mesh gesendet werden.':
+      'Devices on the I²C sockets are searched for and recognised. The display shows status, messages or readings and, during a file transfer, the progress with the time left; sensor values can be sent into the mesh.',
   'Deutsch oder Englisch – gilt für die App und alles, was die Node anzeigt oder meldet.':
       'German or English – applies to the app and everything the node shows or reports.',
   'Darstellung':

@@ -1,7 +1,8 @@
 """Anzeige auf einem kleinen OLED am I²C-Anschluss der Node (SSD1306/SSD1315 oder SH1106, 128×64).
 
 Seiten (Einstellung „pages“ des Geräts): over Übersicht, clock Uhr, msg letzte Nachricht, radio Funk,
-sens Messwerte, conn Verbindung. Braucht python3-pil und die DejaVu-Schriften (im Node-Image enthalten).
+sens Messwerte, conn Verbindung. Während einer Dateiübertragung über LR-Funk (Einstellung „xfer“, Standard an)
+steht der Wechsel still und das Display zeigt den Fortschritt, danach kurz das Ergebnis. Braucht python3-pil und die DejaVu-Schriften (im Node-Image enthalten).
 """
 import logging
 import time
@@ -26,6 +27,11 @@ EN = {
     "keine Messwerte": "no readings", "App verbunden": "app connected", "App nicht verbunden": "no app connected",
     "kein Signal": "no signal", "sucht": "searching", "Nachricht": "Message", "privat": "private",
     "Verbindung": "Connection", "Funk": "Radio", "Messwerte": "Sensors", "Anzeige ok": "Display OK",
+    "Senden": "Sending", "Empfange": "Receiving", "Teile": "parts", "noch": "left",
+    "Gesendet": "Sent", "Empfangen": "Received", "bei": "at", "von": "from", "Dauer": "Time", "Runde": "Round",
+    "fehlen": "missing", "wartet auf Antwort": "waiting for an answer", "Ankündigung": "announcing",
+    "Verbindung abgerissen?": "connection lost?", "Nicht angekommen": "Not delivered", "an alle": "to all",
+    "unvollständig": "incomplete", "keine Antwort": "no answer", "abgebrochen": "cancelled", "fehler": "error",
     "Mo": "Mon", "Di": "Tue", "Mi": "Wed", "Do": "Thu", "Fr": "Fri", "Sa": "Sat", "So": "Sun",
 }
 UNITS = {"temp": ("%.1f °C", 1), "hum": ("%.0f %%", 1), "press": ("%.0f hPa", 1), "lux": ("%.0f lx", 1),
@@ -50,6 +56,8 @@ class Display:
         self.bus = None
         self.fonts = {}
         self.subs = 1
+        self.xfer = None                   # Übertragung, die gerade gezeigt wird
+        self.xfer_more = 0
 
     def configure(self, dev):
         self.dev, self.o = dev, dev.get("opts") or {}
@@ -137,6 +145,8 @@ class Display:
             return False
         if now < self.wake_until:
             return True
+        if self.xfer is not None:
+            self.active = now                  # während einer Übertragung nicht ausschalten (nachts schon)
         a, b = self.o.get("night_from"), self.o.get("night_to")
         if a is not None and b is not None and a != b and CLOCK.trusted:
             h = self.local().tm_hour
@@ -162,6 +172,14 @@ class Display:
                 self.cmd(0xAF)
         else:
             self.cmd(0xE3)                           # NOP: antwortet es noch?
+        self.xfer = None
+        if self.o.get("xfer", True):
+            try:
+                tl = self.hub.box.transfers()
+            except Exception:
+                tl = []
+            self.xfer = tl[0] if tl else None
+            self.xfer_more = len([t for t in tl if t["end"] is None]) - 1
         if not self.want_on(now):
             if self.lit:
                 self.cmd(0xAE)
@@ -171,6 +189,9 @@ class Display:
         dwell = max(2, int(self.o.get("page_s") or 6))
         if now < self.test_until:
             name = "test"
+        elif self.xfer is not None:
+            name = "xfer"                            # Seitenwechsel steht still
+            self.page_at = now
         elif now < self.msg_until:
             name = "msg"
             if now - self.page_at >= dwell and self.subs > 1:
@@ -183,7 +204,8 @@ class Display:
                 else:
                     self.page, self.sub = (self.page + 1) % len(self.pages), 0
             name = self.pages[self.page]
-        key = (nodelang.lang(), name, self.page, self.sub, int(now), len(self.hub.msgs))
+        tick = int(now * 3) if name == "xfer" else int(now)       # Fortschritt: 3 Bilder je Sekunde
+        key = (nodelang.lang(), name, self.page, self.sub, tick, len(self.hub.msgs))
         if key != self.drawn or self.frame is None:          # höchstens einmal je Sekunde neu zeichnen
             self.drawn = key
             self.show(self.render(name))
@@ -391,3 +413,116 @@ class Display:
                 self.tr("App verbunden") if box.clients else self.tr("App nicht verbunden")]
         for i, s in enumerate(rows):
             d.text((0, 14 + i * 12), self.fit(d, s, f), font=f, fill=1)
+
+    # ------------------------------------------------------------ Dateiübertragung
+    @staticmethod
+    def mmss(sec):
+        sec = max(0, int(round(sec)))
+        return "%d:%02d" % (sec // 60, sec % 60) if sec < 3600 else "%d:%02d h" % (sec // 3600, sec // 60 % 60)
+
+    @staticmethod
+    def size(n):
+        if n < 1000:
+            return "%d B" % n
+        if n < 100000:
+            return "%.1f KB" % (n / 1000)
+        return "%.0f KB" % (n / 1000) if n < 1000000 else "%.1f MB" % (n / 1e6)
+
+    def _arrow(self, d, x, up):
+        if up:
+            d.polygon([(x + 4, 1), (x, 6), (x + 8, 6)], fill=1)
+            d.rectangle((x + 3, 6, x + 5, 10), fill=1)
+        else:
+            d.rectangle((x + 3, 1, x + 5, 5), fill=1)
+            d.polygon([(x, 5), (x + 8, 5), (x + 4, 10)], fill=1)
+
+    def _bar(self, d, t, y0, y1):
+        """Balken mit einem Kästchen je Teil (bzw. je Pixelspalte), dazu ein wandernder Glanz im gefüllten Teil."""
+        d.rectangle((0, y0, W - 1, y1), outline=1)
+        n, have = max(1, t["count"]), set(t["have"])
+        x0, w = 2, W - 4
+        filled = []
+        for px in range(w):
+            a = px * n // w
+            b = max(a + 1, (px + 1) * n // w)
+            if sum(1 for i in range(a, b) if i in have) * 2 >= b - a:
+                filled.append(px)
+        for px in filled:
+            d.line((x0 + px, y0 + 2, x0 + px, y1 - 2), fill=1)
+        if n <= w // 3:                                   # wenige Teile: Trennstriche zwischen den Kästchen
+            for i in range(1, n):
+                x = x0 + i * w // n
+                d.line((x, y0 + 2, x, y1 - 2), fill=0)
+        if t["end"] is None and filled:
+            k = int(mono() * 3) % (len(filled) + 8)
+            for dx in range(3):
+                j = k - dx
+                if 0 <= j < len(filled):
+                    d.line((x0 + filled[j], y0 + 3, x0 + filled[j], y1 - 3), fill=0)
+
+    def _p_xfer(self, d):
+        t = self.xfer
+        out = t["dir"] == "out"
+        f9, f10, b10 = self.font(9), self.font(10), self.font(10, True)
+        if t["end"] is not None:
+            self._xfer_done(d, t, out)
+            return
+        peer = ", ".join(t["peers"]) if t["peers"] else ""
+        title = self.tr("Senden" if out else "Empfange")
+        self._arrow(d, 0, out)
+        right = self.mmss(t["elapsed"])
+        rw = d.textlength(right, font=f10)
+        d.text((12, -1), self.fit(d, title, b10, W - rw - 16), font=b10, fill=1)
+        d.text((W - rw, -1), right, font=f10, fill=1)
+        d.line((0, 12, W - 1, 12), fill=1)
+        pct = "%d%%" % int(t["progress"] * 100 + 1e-6)
+        big = self.font(22 if len(pct) < 4 else 18, True)
+        d.text((0, 14 if len(pct) < 4 else 16), pct, font=big, fill=1)
+        room = W - d.textlength(pct, font=big) - 4
+        d.text((W, 15), self.fit(d, "%d/%d %s" % (t["done"], t["count"], self.tr("Teile")), f9, room), font=f9, fill=1,
+               anchor="ra")
+        if t["round"]:
+            s = "%s %d · %d %s" % (self.tr("Runde"), t["round"], t["missing"], self.tr("fehlen"))
+        elif t.get("stalled"):
+            s = self.tr("Verbindung abgerissen?")
+        elif t["eta"] is not None and t["progress"] < 1:
+            s = "%s %s" % (self.tr("noch"), self.mmss(t["eta"]))
+        elif out and t["state"] == "wartet auf Antwort":
+            s = self.tr("wartet auf Antwort")
+        elif out and t["state"] == "kündigt an":
+            s = self.tr("Ankündigung")
+        else:
+            s = ""
+        if s:
+            d.text((W, 27), self.fit(d, s, f9, room), font=f9, fill=1, anchor="ra")
+        self._bar(d, t, 38, 49)
+        # untere Zeile im Wechsel: Datei | Funkwerte
+        more = " +%d" % self.xfer_more if self.xfer_more > 0 else ""
+        s = "%s · %s" % (t["name"] or "?", self.size(t["size"]))
+        alt = t["chan"] if out else "%s %s" % (self.tr("von"), peer) if peer else ""
+        if alt and int(mono() / 4) % 2:
+            s = alt
+        d.text((0, 52), self.fit(d, s + more, f9), font=f9, fill=1)
+
+    def _xfer_done(self, d, t, out):
+        f9 = self.font(9)
+        if t["ok"]:                                       # Haken
+            d.line((3, 20, 10, 28), fill=1, width=3)
+            d.line((10, 28, 24, 10), fill=1, width=3)
+            head = self.tr("Gesendet" if out else "Empfangen")
+        else:                                             # Kreuz
+            d.line((5, 10, 22, 27), fill=1, width=3)
+            d.line((22, 10, 5, 27), fill=1, width=3)
+            head = self.tr(t["state"]) if t["state"] else self.tr("Nicht angekommen")
+            head = head[:1].upper() + head[1:]
+        hf = self.font(13, True)
+        if d.textlength(head, font=hf) > W - 32:
+            hf = self.font(11, True)
+        d.text((32, 3), self.fit(d, head, hf, W - 32), font=hf, fill=1)
+        peers = ", ".join(t["peers"])
+        s = "%s %s" % (self.tr("bei" if out else "von"), peers) if peers else self.tr("an alle") if out else ""
+        d.text((32, 21), self.fit(d, s, f9, W - 32), font=f9, fill=1)
+        d.line((0, 36, W - 1, 36), fill=1)
+        d.text((0, 40), self.fit(d, "%s · %s" % (t["name"] or "?", self.size(t["size"])), f9), font=f9, fill=1)
+        d.text((0, 52), self.fit(d, "%s %s · %d %s" % (self.tr("Dauer"), self.mmss(t["elapsed"]), t["count"],
+                                                        self.tr("Teile")), f9), font=f9, fill=1)
