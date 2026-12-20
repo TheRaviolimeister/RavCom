@@ -76,6 +76,12 @@ reminds you while the default password is still active.
   out with the highest permitted power; other nodes hold back their own transmissions meanwhile. The
   sender resends missing parts until every receiver reports the file complete, and before every part
   it waits while someone else is transmitting loudly on the frequency (also non-LoRa signals).
+  **File speed** (Settings → LR radio 70 cm): *Automatic*, *Range* (normal LR settings), *Fast*
+  (SF7, 250 kHz, about 6× faster) or *Very fast* (SF6, 500 kHz, about 20× faster). The file is announced on
+  the normal channel, then sender and receivers switch to the fast settings on the same frequency for the
+  transfer and come back afterwards; whoever does not answer there (too far away, older version) gets the
+  file with the normal settings. *Automatic* picks the fastest level the weakest station heard in the last
+  30 minutes can still decode. The picture quality is not changed.
   Optionally files go over a **2.4 GHz file channel**
   (2425 MHz, SF5, 812 kHz, about ten times faster, shorter range): the sender announces the file on
   70 cm, both sides switch to 2.4 GHz for the transfer and come back afterwards; if nobody answers

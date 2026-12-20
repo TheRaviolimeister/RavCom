@@ -170,6 +170,23 @@ void main() {
     L.lang = 'en';
   });
 
+  test('Datei-Tempo: Stufe nach dem Signal der schwächsten Station', () {
+    // normale Werte SF9 / 125 kHz
+    expect(FileTempo.choose([], 125000, 9), FileTempo.reach);
+    expect(FileTempo.choose([12], 125000, 9), FileTempo.faster);
+    expect(FileTempo.choose([12, 4], 125000, 9), FileTempo.fast); // die schwächste entscheidet
+    expect(FileTempo.choose([-3], 125000, 9), FileTempo.reach);
+    // Grenzen: SF7/250 braucht ≥ +0,5 dB, SF6/500 ≥ +6 dB (bei SF9/125 gemessen, 5 dB Reserve)
+    expect(FileTempo.fits(0.6, 125000, 9, FileTempo.fast), isTrue);
+    expect(FileTempo.fits(0.4, 125000, 9, FileTempo.fast), isFalse);
+    expect(FileTempo.fits(6.1, 125000, 9, FileTempo.faster), isTrue);
+    expect(FileTempo.fits(5.9, 125000, 9, FileTempo.faster), isFalse);
+    // schnelle Ankündigung bleibt das bekannte Angebot (Typ 6), nur auf der LR-Frequenz
+    final o = FileOffer(7, 433650000, 250000, 7, 5, 80, 16000);
+    final back = FileOffer.parse(o.build())!;
+    expect([back.freqHz, back.bwHz, back.sf, back.count], [433650000, 250000, 7, 80]);
+  });
+
   test('Versionen vergleichen', () {
     expect(Updater.compare('v1.6.0', '1.5.0'), greaterThan(0));
     expect(Updater.compare('1.5.0', '1.5.0'), 0);

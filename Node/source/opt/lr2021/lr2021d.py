@@ -46,7 +46,7 @@ except Exception:  # pragma: no cover
     blelink = None
 import webapp  # noqa: E402
 
-VERSION = "1.6.2"
+VERSION = "1.7.0"
 CONF_PATH = "/etc/lr2021/node.json"
 STATE_DIR = "/var/lib/lr2021"
 INSTALL_DIR = "/opt/lr2021"

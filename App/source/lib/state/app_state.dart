@@ -59,7 +59,7 @@ class ModemSlot {
   final List<_TxJob> _queue = [];
   bool _txRunning = false;
   StreamSubscription<ModemEvent>? _sub;
-  bool on24 = false; // gerade auf dem 2,4-GHz-Dateikanal
+  bool on24 = false; // gerade auf dem schnellen Dateikanal (2,4 GHz oder Datei-Tempo auf 70 cm)
   bool send24 = false; // sendet selbst gerade eine Datei dort (dann steuert der Sender die Rückkehr)
   Timer? _back24;
   bool loud = false; // sendet gerade eine Datei mit der höchsten erlaubten Leistung
@@ -1602,6 +1602,7 @@ class NodeApp extends ChangeNotifier {
     final nb = box;
     if (nb == null || nb.closed) return;
     final loud = <String, int>{};
+    final fast = <String, Map<String, int>>{};
     final radio = <String, Map<String, dynamic>>{};
     for (final s in slots) {
       final c = s.applied;
@@ -1621,6 +1622,16 @@ class NodeApp extends ChangeNotifier {
         final lim = limitFor(s, RadioMode.lrfunk);
         if (lim.allowed) loud[s.role] = lim.maxDbm;
       }
+      if (modeOf(s) == RadioMode.lrfunk) {
+        // erlaubte Leistung je schneller Stufe (Bandbreite): damit darf die Node auf schnelle Dateien antworten
+        final m = <String, int>{};
+        for (final p in FileTempo.profiles.values) {
+          final c = baseCfg(s, RadioMode.lrfunk);
+          final lim = powerLimit(c.freqHz, bwHz: p.$1, licensed: settings.licensed, antennaGainDbi: antGain(s), chipMaxSub: s.fe?.outMaxDbm);
+          if (lim.allowed && c.freqHz < 1000000000) m['${p.$1}'] = lim.maxDbm;
+        }
+        fast[s.role] = m;
+      }
     }
     final lrRole = modeOf(b) == RadioMode.lrfunk ? 'B' : (modeOf(a) == RadioMode.lrfunk ? 'A' : '');
     try {
@@ -1635,6 +1646,7 @@ class NodeApp extends ChangeNotifier {
           'clear': settings.lrFileClear,
           'loud_dbm': loud,
           'radio': radio,
+          if (nb.caps.contains('lrfast')) 'fast_dbm': fast,
           if (nb.caps.contains('lang')) 'lang': settings.lang,
           if (nb.caps.contains('keep')) 'keep_days': settings.keepDays,
           if (nb.caps.contains('app')) 'app': _nodeApp(),
@@ -1651,7 +1663,7 @@ class NodeApp extends ChangeNotifier {
   /// mit ihr verbindet, dieselben Werte bekommt.
   static const _nodeKeys = [
     'long', 'short', 'call', 'ch', 'preset', 'pwrHf', 'pwrLf', 'pwrAuto', 'lic', 'hop', 'role', 'rebc', 'modeA',
-    'modeB', 'lr', 'manA', 'manB', 'ovrA', 'ovrB', 'lrAck', 'lrFile2', 'lrFile24', 'lrFileLoud', 'lrFileClear',
+    'modeB', 'lr', 'manA', 'manB', 'ovrA', 'ovrB', 'lrAck', 'lrFile2', 'lrFile24', 'lrTempo', 'lrFileLoud', 'lrFileClear',
     'lrBeacon', 'niH', 'pos', 'posInt', 'posPrec', 'telInt', 'gainHf', 'gainLf', 'keep', 'mtBridge', 'mtApi', 'nodeWebApp',
     'aprsSsid', 'aprsBcn', 'aprsSym', 'aprsCmt', 'aprsDigi', 'aprsIgate',
   ];
@@ -1995,7 +2007,7 @@ class NodeApp extends ChangeNotifier {
   }
 
   /// Datei an die Node übergeben: sie speichert sie und sendet sie selbst (auch wenn das Handy danach getrennt wird).
-  String? _sendFileViaNode(ModemSlot s, Uint8List data, String name, String mime, int xfer, {String? localPath}) {
+  String? _sendFileViaNode(ModemSlot s, Uint8List data, String name, String mime, int xfer, {String? localPath, LoraCfg? fast}) {
     final me = settings.myNum == 0 ? 0x4C520000 : settings.myNum;
     final msg = Message(
         chat: 'lr',
@@ -2028,6 +2040,17 @@ class NodeApp extends ChangeNotifier {
                 'announce': settings.lrFileLoud,
                 'loud_dbm': settings.lrFileLoud && lim.allowed ? lim.maxDbm : null,
                 'air_s': (fileAirtimeS(data.length) ?? 0).ceil(),
+                if (fast != null && nb.caps.contains('lrfast'))
+                  'fast': {
+                    'offer_hz': fast.freqHz,
+                    'freq_hz': fast.freqHz + _corr(s),
+                    'bw_hz': fast.bwHz,
+                    'sf': fast.sf,
+                    'cr': fast.cr,
+                    'sync': fast.sync,
+                    'power': fast.powerDbm,
+                    'preamble': fast.preamble,
+                  },
               },
             },
             const Duration(minutes: 5));
@@ -2095,10 +2118,10 @@ class NodeApp extends ChangeNotifier {
     final s = lrSlot;
     final cfg = s?.config?.lora;
     if (cfg == null) return null;
-    if (_fast24(s!)) {
-      final c24 = file24Cfg(s);
-      final n24 = (bytes / LrFileProto.chunkSize24).ceil();
-      return 2 + n24 * (c24.airtimeMs(LrFileProto.chunkSize24 + 30) + 60) / 1000;
+    final f = _fastCfg(s!);
+    if (f != null) {
+      final nf = (bytes / LrFileProto.chunkSize24).ceil();
+      return 2 + nf * (f.airtimeMs(LrFileProto.chunkSize24 + 30) + 60) / 1000;
     }
     var n = (bytes / LrFileProto.chunkSize).ceil();
     if (settings.lrFileTwice) n = 2 * n - 1;
@@ -2114,8 +2137,13 @@ class NodeApp extends ChangeNotifier {
     if (data.length > maxFileBytes) return tr('Die Datei ist zu groß (höchstens {0} KB).', [maxFileBytes ~/ 1024]);
     final me = settings.myNum == 0 ? 0x4C520000 : settings.myNum;
     final xfer = _newId();
-    final fast = _fast24(s);
-    if (!fast && _boxHandlesLr(s)) return _sendFileViaNode(s, data, name, mime, xfer, localPath: localPath);
+    final fastCfg = _fastCfg(s);
+    final fast = fastCfg != null;
+    // 2,4 GHz macht die App selbst; schnelle 70-cm-Dateien übernimmt die Node (wenn sie es kann)
+    final is24 = fastCfg != null && fastCfg.freqHz > 2000000000;
+    if (!is24 && _boxHandlesLr(s)) {
+      return _sendFileViaNode(s, data, name, mime, xfer, localPath: localPath, fast: fastCfg);
+    }
     final chunks = FileChunk.split(data, mime, name, xfer, size: fast ? LrFileProto.chunkSize24 : LrFileProto.chunkSize);
     final msg = Message(
         chat: 'lr',
@@ -2135,15 +2163,16 @@ class NodeApp extends ChangeNotifier {
     _outX[xfer] = x;
     if (settings.lrFileLoud) _announce(x, data.length, mime, name);
     if (fast) {
-      // Ankündigung auf dem normalen Kanal, dann alles auf 2,4 GHz (einfach; Fehlendes kommt über die Rückmeldungen)
-      final cfg = file24Cfg(s);
+      // Ankündigung auf dem normalen Kanal, dann alles auf dem schnellen Kanal (einfach; Fehlendes kommt über die
+      // Rückmeldungen)
+      final cfg = fastCfg;
       x.fast = true;
       s.send24 = true;
       final offer = FileOffer(xfer, cfg.freqHz, cfg.bwHz, cfg.sf, cfg.cr, chunks.length, data.length).build();
-      msg.info = tr('kündige die Übertragung auf 2,4 GHz an …');
+      msg.info = tr('kündige die schnelle Übertragung an ({0}) …', [fastLabel(cfg)]);
       _enqueueFile(s, LrPacket.build(LrType.fileOffer, me, _newId(), _cut(settings.callsign.trim().toUpperCase(), 12), '', offer),
-          tr('Datei {0}: Ankündigung 2,4 GHz', [name]));
-      _enqueueAction(s, tr('Wechsel auf 2,4 GHz'), () async {
+          tr('Datei {0}: Ankündigung schneller Kanal', [name]));
+      _enqueueAction(s, tr('Wechsel auf den schnellen Kanal'), () async {
         await Future<void>.delayed(const Duration(milliseconds: 1200)); // Empfänger stellen in der Zeit um
         await _set24(s, cfg);
       });
@@ -2309,7 +2338,7 @@ class NodeApp extends ChangeNotifier {
       _scheduleSave();
     } else if (a.missing.isNotEmpty) {
       if (x.finished) {
-        // meldet sich nach dem Ende noch mit Lücken: weitermachen (nicht auf dem 2,4-GHz-Kanal, der ist schon zu)
+        // meldet sich nach dem Ende noch mit Lücken: weitermachen (auf dem normalen Kanal, der schnelle ist schon zu)
         if (x.fast) return;
         x.finished = false;
         x.policy.stall = 0;
@@ -2330,8 +2359,44 @@ class NodeApp extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 2,4-GHz-Dateikanal für dieses Modul benutzen? (Einstellung an, echtes Modem, nicht schon dort)
-  bool _fast24(ModemSlot s) => settings.lrFile24 && s.kind != TransportKind.demo && !s.on24 && !s.send24;
+  /// Schneller Dateikanal für dieses Modul: 2,4 GHz (wenn eingeschaltet), sonst das Datei-Tempo auf dem LR-Kanal.
+  /// null = normal senden (Demo, schon auf dem schnellen Kanal, Tempo „Reichweite“ oder nicht schneller).
+  LoraCfg? _fastCfg(ModemSlot s) {
+    if (s.kind == TransportKind.demo || s.on24 || s.send24) return null;
+    if (settings.lrFile24) return file24Cfg(s);
+    return fileTempoCfg(s);
+  }
+
+  /// Welche Stufe das Datei-Tempo gerade nimmt (bei „automatisch“ nach den zuletzt gehörten LR-Stationen).
+  int fileTempoNow(ModemSlot s) {
+    final t = settings.lrFileTempo;
+    if (t != FileTempo.auto) return t;
+    final base = baseCfg(s, RadioMode.lrfunk);
+    final since = DateTime.now().subtract(const Duration(minutes: 30));
+    final snrs = [
+      for (final n in nodes.values)
+        if (n.net == Net.lr && n.snr != null && n.lastHeard.isAfter(since) && n.num != settings.myNum) n.snr!
+    ];
+    return FileTempo.choose(snrs, base.bwHz, base.sf);
+  }
+
+  /// Schnelle Funkwerte auf der LR-Frequenz (ohne Frequenzkorrektur) für eine Datei, oder null = normal senden.
+  LoraCfg? fileTempoCfg(ModemSlot s) {
+    final base = baseCfg(s, RadioMode.lrfunk);
+    final p = FileTempo.profiles[fileTempoNow(s)];
+    if (p == null || base.freqHz > 1000000000) return null;
+    final c = LoraCfg(freqHz: base.freqHz, bwHz: p.$1, sf: p.$2, cr: 5, sync: base.sync, powerDbm: 0, preamble: 12);
+    // nur wenn es deutlich schneller ist als die normalen Werte
+    if (c.airtimeMs(LrFileProto.chunkSize24 + 30) > 0.7 * base.airtimeMs(LrFileProto.chunkSize + 30)) return null;
+    final lim = powerLimit(c.freqHz, bwHz: c.bwHz, licensed: settings.licensed, antennaGainDbi: antGain(s), chipMaxSub: s.fe?.outMaxDbm);
+    if (!lim.allowed) return null; // breiterer Kanal ragt aus dem erlaubten Bereich
+    final normal = cfgFor(s, RadioMode.lrfunk).powerDbm;
+    c.powerDbm = settings.lrFileLoud ? lim.maxDbm : (normal < lim.maxDbm ? normal : lim.maxDbm);
+    return c;
+  }
+
+  /// Kurzname eines schnellen Kanals für Meldungen.
+  String fastLabel(LoraCfg c) => c.freqHz > 2000000000 ? '2,4 GHz' : 'SF${c.sf} · ${fmtBw(c.bwHz)}';
 
   /// 2425 MHz liegt im ISM-Band und im 13-cm-Amateurfunkband; SF5 mit 812,5 kHz: ein 200-Byte-Teil braucht ~20 ms.
   static const file24Hz = 2425000000;
@@ -2354,7 +2419,7 @@ class NodeApp extends ChangeNotifier {
       return;
     }
     final lim = s.config?.limits;
-    if (lim == null || !lim.allow24 || lim.maxPwr24 < cfg.powerDbm) {
+    if (cfg.freqHz > 2000000000 && (lim == null || !lim.allow24 || lim.maxPwr24 < cfg.powerDbm)) {
       await c.setLimits(Limits(
           allowMask: (lim?.allowMask ?? 1) | 2,
           maxPwrSub: lim?.maxPwrSub ?? chipMaxSubGhz,
@@ -2375,11 +2440,11 @@ class NodeApp extends ChangeNotifier {
     try {
       s.config = await c.config();
     } catch (_) {}
-    _log(s.role, LogKind.info, tr('2,4-GHz-Dateikanal: {0}, {1} dBm', [t.summary, t.powerDbm]));
+    _log(s.role, LogKind.info, tr('Schneller Dateikanal: {0}, {1} dBm', [t.summary, t.powerDbm]));
     notifyListeners();
   }
 
-  /// Empfänger: nach [seconds] ohne Pakete auf 2,4 GHz zurück auf den normalen Kanal.
+  /// Empfänger: nach [seconds] ohne Pakete auf dem schnellen Kanal zurück auf den normalen Kanal.
   void _touch24(ModemSlot s, {int seconds = 5}) {
     s._back24?.cancel();
     s._back24 = Timer(Duration(seconds: seconds), () {
@@ -2387,17 +2452,19 @@ class NodeApp extends ChangeNotifier {
     });
   }
 
-  /// Sender: Übertragung auf 2,4 GHz beendet – zurückschalten; hat dort niemand geantwortet, auf 70 cm senden.
+  /// Sender: Übertragung auf dem schnellen Kanal beendet – zurückschalten; hat dort niemand geantwortet, mit den
+  /// normalen Werten senden.
   void _endFast(_OutXfer x) {
     final s = x.slot;
     _enqueueAction(s, tr('zurück auf den normalen LR-Kanal'), () async {
       s.send24 = false;
       await _set24(s, null);
     });
+    // wer erst auf dem normalen Kanal fehlende Teile meldet (Angebot verpasst, zu schwach), bekommt sie dort
+    x.fast = false;
     if (x.ackedBy.isEmpty && !x.fallback) {
       x
         ..fallback = true
-        ..fast = false
         ..finished = false
         ..round = 0
         ..probes = 0;
@@ -2406,27 +2473,47 @@ class NodeApp extends ChangeNotifier {
       x.missingBy.clear();
       x.policy.reset();
       _outX[x.xfer] = x;
-      x.msg.info = tr('keine Antwort auf 2,4 GHz – sende auf 70 cm');
+      x.msg.info = tr('keine Antwort auf dem schnellen Kanal – sende mit den normalen Werten');
       if (settings.lrFileLoud) _enqueueAction(s, tr('volle Leistung für die Datei'), () => _setLoud(s, true));
       _sendChunks(x, settings.lrFileTwice ? fileSendOrder(x.chunks.length) : [for (var i = 0; i < x.chunks.length; i++) i]);
+    } else if (!x.fallback) {
+      // wer den schnellen Kanal verpasst hat (zu weit weg, ältere Version), meldet sich auf das letzte Teil hin auf
+      // dem normalen Kanal mit seinen Lücken; sonst ist die Übertragung nach dieser einen Nachfrage fertig
+      x
+        ..fallback = true
+        ..finished = false
+        ..probes = 4;
+      _outX[x.xfer] = x;
+      if (settings.lrFileLoud) _enqueueAction(s, tr('volle Leistung für die Datei'), () => _setLoud(s, true));
+      _sendChunks(x, [x.chunks.length - 1]);
     }
   }
 
   void _onFileOffer(ModemSlot s, LrPacket p, String key, String who) {
     final o = FileOffer.parse(p.body);
     if (o == null || _doneX.contains('$key:${o.xfer}')) return;
-    if (!settings.lrFile24 || s.kind == TransportKind.demo || s.send24) {
+    if (!LoraCfg.bandwidths.contains(o.bwHz) || o.sf < 5 || o.sf > 12) return;
+    final is24 = o.freqHz >= 2400000000 && o.freqHz <= 2483500000;
+    final own = baseCfg(s, RadioMode.lrfunk);
+    // Datei-Tempo: gleiche Frequenz wie der eigene LR-Kanal (±50 kHz), nur andere Bandbreite/SF
+    final tempo = !is24 && own.freqHz < 1000000000 && (o.freqHz - own.freqHz).abs() <= 50000;
+    if (!is24 && !tempo) return;
+    if (tempo && _boxHandlesLr(s) && box!.caps.contains('lrfast')) return; // die Node wechselt selbst
+    if (s.kind == TransportKind.demo || s.send24) return;
+    if (is24 && !settings.lrFile24) {
       _log(s.role, LogKind.rx, tr('{0} sendet eine Datei auf 2,4 GHz – der 2,4-GHz-Dateikanal ist hier aus', [who]));
       return;
     }
-    if (o.freqHz < 2400000000 || o.freqHz > 2483500000 || !LoraCfg.bandwidths.contains(o.bwHz) || o.sf < 5 || o.sf > 12) {
+    final cfg = LoraCfg(
+        freqHz: tempo ? own.freqHz : o.freqHz, bwHz: o.bwHz, sf: o.sf, cr: o.cr.clamp(5, 8), sync: tempo ? own.sync : 0x12, powerDbm: 0, preamble: 12);
+    final lim = powerLimit(cfg.freqHz, bwHz: cfg.bwHz, licensed: settings.licensed, antennaGainDbi: antGain(s), chipMaxSub: s.fe?.outMaxDbm);
+    if (tempo && !lim.allowed) {
+      _log(s.role, LogKind.rx, tr('{0} sendet eine Datei schnell ({1}) – hier nicht erlaubt, bleibe auf dem normalen Kanal', [who, fastLabel(cfg)]));
       return;
     }
-    final cfg = LoraCfg(freqHz: o.freqHz, bwHz: o.bwHz, sf: o.sf, cr: o.cr.clamp(5, 8), sync: 0x12, powerDbm: 0, preamble: 12);
-    final lim = powerLimit(cfg.freqHz, bwHz: cfg.bwHz, licensed: settings.licensed);
     cfg.powerDbm = lim.allowed ? lim.maxDbm : 0;
-    _log(s.role, LogKind.rx, tr('{0} sendet {1} Teile auf {2} MHz – wechsle dorthin', [who, o.count, (o.freqHz / 1e6).toStringAsFixed(1)]));
-    _enqueueAction(s, tr('Wechsel auf 2,4 GHz'), () => _set24(s, cfg));
+    _log(s.role, LogKind.rx, tr('{0} sendet {1} Teile schnell ({2}) – wechsle dorthin', [who, o.count, fastLabel(cfg)]));
+    _enqueueAction(s, tr('Wechsel auf den schnellen Kanal'), () => _set24(s, cfg));
     _touch24(s, seconds: 8);
   }
 
@@ -3661,7 +3748,7 @@ class _OutXfer {
   final ResendPolicy policy = ResendPolicy();
   int round = 0, probes = 0, inFlight = 0;
   bool finished = false;
-  bool fast = false, fallback = false; // 2,4-GHz-Dateikanal / danach auf 70 cm wiederholt
+  bool fast = false, fallback = false; // schneller Dateikanal / danach mit den normalen Werten wiederholt
   Timer? timer, collect;
   _OutXfer(this.xfer, this.chunks, this.msg, this.slot);
 }

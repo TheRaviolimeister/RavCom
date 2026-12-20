@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import '../core/bytes.dart';
@@ -185,6 +186,43 @@ class FileAnnounce {
     } catch (_) {
       return null;
     }
+  }
+}
+
+/// Einstellung „Datei-Tempo“ für LR-Funk: 0 = automatisch, 1 = Reichweite (normale LR-Werte), 2 = schnell,
+/// 3 = sehr schnell. Für eine schnelle Datei wird auf dem normalen Kanal angekündigt (Typ 6 wie beim 2,4-GHz-Kanal,
+/// gleiche Frequenz), dann senden und empfangen alle Beteiligten mit diesen Werten und kehren danach zurück.
+/// Antwortet dort niemand, geht die Datei wie bisher mit den normalen Werten raus.
+class FileTempo {
+  static const auto = 0, reach = 1, fast = 2, faster = 3;
+
+  /// (Bandbreite Hz, SF) je Stufe; Stufe 1 = normale Werte.
+  static const profiles = <int, (int, int)>{fast: (250000, 7), faster: (500000, 6)};
+
+  /// Nötiger Abstand über der Empfindlichkeitsgrenze (dB), damit eine Stufe sicher ankommt.
+  static const marginDb = 5.0;
+
+  /// Kleinster SNR (dB), den LoRa mit diesem SF noch dekodiert (Semtech-Werte, SF5 −2,5 … SF12 −20).
+  static double floorDb(int sf) => -2.5 * (sf - 4);
+
+  /// Schafft eine Station, die auf den normalen Werten ([bwHz], [sf]) mit [snr] dB gehört wird, die Stufe [tempo]?
+  /// Breiterer Kanal = mehr Rauschen (10·log(Bandbreite)), kleinerer SF = höhere Empfindlichkeitsgrenze.
+  static bool fits(double snr, int bwHz, int sf, int tempo) {
+    final p = profiles[tempo];
+    if (p == null) return true;
+    final atP = snr - 10 * log(p.$1 / bwHz) / ln10;
+    return atP >= floorDb(p.$2) + marginDb;
+  }
+
+  /// Automatisch: die schnellste Stufe, die die schwächste der zuletzt gehörten Stationen ([snrs]) noch schafft.
+  /// Ohne gehörte Station: Reichweite.
+  static int choose(List<double> snrs, int bwHz, int sf) {
+    if (snrs.isEmpty) return reach;
+    final worst = snrs.reduce((a, b) => a < b ? a : b);
+    for (final t in const [faster, fast]) {
+      if (fits(worst, bwHz, sf, t)) return t;
+    }
+    return reach;
   }
 }
 

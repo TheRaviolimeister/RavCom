@@ -42,6 +42,8 @@ MAX_LINE = 4 * 1024 * 1024     # größte Steuerzeile (Datei bis 1 MB als Base64
 
 LR_TEXT, LR_BEACON, LR_ACK, LR_FILE, LR_FILE_ACK, LR_OFFER, LR_ANNOUNCE = 1, 2, 3, 4, 5, 6, 7
 CHUNK = 180
+CHUNK_FAST = 200               # Dateiteil auf dem schnellen Kanal (Paket bleibt unter 255 B)
+FAST_IDLE = 5.0                # Empfänger: so lange ohne Pakete auf dem schnellen Kanal, dann zurück
 MAX_MISSING = 90
 TXID_BASE = 0xC000             # tx_ids der Node (die App bleibt darunter)
 
@@ -54,6 +56,7 @@ SETTINGS_DEFAULT = {
     "twice": True,
     "clear": True,
     "loud_dbm": {},            # Rolle -> höchste erlaubte Leistung für Dateien (rechnet die App aus)
+    "fast_dbm": {},            # Rolle -> {Bandbreite Hz: erlaubte Leistung} für schnelle Dateien (Datei-Tempo)
     "radio": {},               # Rolle -> zuletzt von der App eingestellte LoRa-Werte (nach ESP-Neustart wieder setzen)
     "keep_days": 0,            # Nachrichten und Dateien so viele Tage aufbewahren (0 = unbegrenzt)
     "app": {},                 # Einstellungen der App, die zu dieser Node gehören (Korrektur, Betriebsarten, Namen …)
@@ -172,6 +175,19 @@ def ack_build(xfer, done, missing):
     m = list(missing)[:MAX_MISSING]
     return struct.pack("<IBB", xfer, 1 if done else 0, len(m)) + b"".join(struct.pack("<H", i) for i in m) + \
         struct.pack("<H", min(len(missing), 0xFFFF))
+
+
+def offer_parse(body):
+    """Angebot (Typ 6): xfer u32 | frequenz u32 | bandbreite u32 | sf u8 | cr u8 | anzahl u16 | gesamtgröße u32"""
+    try:
+        xfer, freq, bw, sf, cr, count, size = struct.unpack_from("<IIIBBHI", body, 0)
+        return {"xfer": xfer, "freq": freq, "bw": bw, "sf": sf, "cr": cr, "count": count, "size": size}
+    except struct.error:
+        return None
+
+
+def offer_build(xfer, freq, bw, sf, cr, count, size):
+    return struct.pack("<IIIBBHI", xfer, int(freq), int(bw), sf, cr, count, size)
 
 
 def announce_parse(body):
@@ -443,6 +459,7 @@ class Mailbox:
         self.scanning = set()
         self.scan_result = self._load_json("scan.json")
         self.busy = set()              # Rollen, auf denen gerade ein Auftrag läuft
+        self.fast_rx = {}              # Rolle -> Empfang einer schnellen Datei läuft (Datei-Tempo)
         self.modems = {}
         for role, link in hub.links.items():
             m = NodeModem(TapPort(link))
@@ -685,11 +702,11 @@ class Mailbox:
                         if old:
                             merged["priv"] = old
                         self.settings[k] = merged
-                    elif k in ("radio", "loud_dbm") and isinstance(new[k], dict):
+                    elif k in ("radio", "loud_dbm", "fast_dbm") and isinstance(new[k], dict):
                         # je Modul: Werte eines gerade nicht verbundenen Moduls behalten
                         merged = dict(self.settings.get(k) or {})
                         merged.update(new[k])
-                        if k == "loud_dbm":
+                        if k in ("loud_dbm", "fast_dbm"):
                             merged = {r: v for r, v in merged.items() if r in new[k]}
                         self.settings[k] = merged
                     else:
@@ -758,6 +775,9 @@ class Mailbox:
         return (self.settings.get("callsign") or "").strip().upper()[:12]
 
     def _on_lr(self, role, ev):
+        st = self.fast_rx.get(role)
+        if st:
+            st["last"] = mono()
         p = lr_parse(ev["data"])
         if p is None or p["from"] == self.me:
             return
@@ -787,6 +807,59 @@ class Mailbox:
             a = ack_parse(p["body"])
             if a:
                 self._on_file_ack(who, a)
+        elif t == LR_OFFER:
+            o = offer_parse(p["body"])
+            if o:
+                self._on_offer(role, key, who, o)
+
+    def _on_offer(self, role, key, who, o):
+        """Schnelle Datei angekündigt (Datei-Tempo: gleiche Frequenz, andere Bandbreite/SF): für die Übertragung auf
+        diese Werte wechseln, nach FAST_IDLE s ohne Pakete zurück. Den 2,4-GHz-Kanal macht nur die App."""
+        if "%s:%d" % (key, o["xfer"]) in self.done_x or role in self.busy or role in self.scanning:
+            return
+        radio = (self.settings.get("radio") or {}).get(role)
+        dbm = ((self.settings.get("fast_dbm") or {}).get(role) or {}).get(str(o["bw"]))
+        if not radio or dbm is None or not 400e6 < o["freq"] < 1e9 or not 5 <= o["sf"] <= 12 or o["bw"] > 500000:
+            return
+        # die eigene Frequenz enthält die Quarzkorrektur, das Angebot die Nennfrequenz
+        if abs(radio["freq_hz"] - o["freq"]) > 60000:
+            return
+        cfg = dict(radio, bw_hz=o["bw"], sf=o["sf"], cr=max(5, min(8, o["cr"])), preamble=12, power=int(dbm))
+        with self.lock:
+            if role in self.fast_rx:
+                self.fast_rx[role]["last"] = mono()
+                return
+            self.fast_rx[role] = {"last": mono(), "start": mono()}
+            self._hold(role, 30)
+        threading.Thread(target=self._fast_rx_run, args=(role, cfg, who, o), daemon=True).start()
+
+    def _fast_rx_run(self, role, cfg, who, o):
+        m = self.modems[role]
+        try:
+            cfg0 = m.config()
+            apply_cfg(m, cfg)
+        except Exception as e:
+            log.warning("Schnelle Datei von %s: Umschalten fehlgeschlagen: %s", who, e)
+            with self.lock:
+                self.fast_rx.pop(role, None)
+            return
+        log.info("%s sendet %d Teile schnell (SF%d, %d kHz) – wechsle dorthin", who, o["count"], o["sf"],
+                 o["bw"] // 1000)
+        try:
+            while True:
+                time.sleep(0.5)
+                st = self.fast_rx.get(role) or {}
+                if mono() - st.get("last", 0) > FAST_IDLE or mono() - st.get("start", 0) > 1800:
+                    break
+            self._drain(role)                   # letzte Rückmeldung noch auf dem schnellen Kanal
+        finally:
+            try:
+                apply_cfg(m, cfg0)
+                log.info("zurück auf dem normalen LR-Kanal")
+            except Exception as e:
+                log.warning("Zurückschalten auf den normalen LR-Kanal fehlgeschlagen: %s", e)
+            with self.lock:
+                self.fast_rx.pop(role, None)
 
     def _hold(self, role, seconds):
         with self.lock:
@@ -999,9 +1072,9 @@ class Mailbox:
         job = Job("file", role, name=name, mime=mime, xfer=opts.get("xfer") or random.getrandbits(32),
                   twice=opts.get("twice", self.settings.get("twice", True)),
                   loud_dbm=opts.get("loud_dbm"), announce=opts.get("announce", True),
-                  air_s=opts.get("air_s", 0))
+                  air_s=opts.get("air_s", 0), fast=opts.get("fast"))
         job.data = data
-        job.chunks = chunk_split(data, mime, name, job.params["xfer"])
+        job.chunks = chunk_split(data, mime, name, job.params["xfer"], CHUNK_FAST if job.params["fast"] else CHUNK)
         with self.lock:
             self.jobs.append(job)
         self._persist(job)
@@ -1042,7 +1115,8 @@ class Mailbox:
             job = Job("file", meta["role"], **p)
             job.id = meta["id"]
             job.data = data
-            job.chunks = chunk_split(data, p.get("mime", ""), p.get("name", ""), p["xfer"])
+            job.chunks = chunk_split(data, p.get("mime", ""), p.get("name", ""), p["xfer"],
+                                     CHUNK_FAST if p.get("fast") else CHUNK)
             job.info = "nach Neustart fortgesetzt"
             self.jobs.append(job)
             log.info("Auftrag %s (%s) nach Neustart wieder aufgenommen", job.id, p.get("name"))
@@ -1069,7 +1143,7 @@ class Mailbox:
             self._finish_job(job, "fehler", "kein Rufzeichen auf der Node eingetragen")
             return
         n = len(job.chunks)
-        cfg0, loud = None, False
+        cfg0, loud, want = None, False, None
         try:
             cfg0 = m.config()
             want = job.params.get("loud_dbm")
@@ -1089,23 +1163,21 @@ class Mailbox:
                         self._send(role, lr_build(LR_ANNOUNCE, self.me, random.getrandbits(32), self.call, "", body),
                                    job=job)
                         time.sleep(0.7)
-                order = send_order(n) if job.params.get("twice", True) else list(range(n))
-                self._set(job, "sendet", "sende %d Teile" % n)
-                self._send_chunks(job, order)
+                fast = job.params.get("fast")
+                if fast and cfg0 and not job.cancelled and self._run_fast(job, fast, cfg0, loud and want):
+                    # wer den schnellen Kanal verpasst hat (zu weit weg, ältere Version), meldet sich auf das letzte
+                    # Teil hin auf dem normalen Kanal mit seinen Lücken
+                    self._send_chunks(job, [n - 1])
+                    end = mono() + 4
+                    while mono() < end and not job.cancelled:
+                        self._drain(role, block=0.2)
+                elif not job.cancelled:
+                    order = send_order(n) if job.params.get("twice", True) else list(range(n))
+                    self._set(job, "sendet", "sende %d Teile" % n)
+                    self._send_chunks(job, order)
             job.resume = False
-            while not job.cancelled:
-                self._await_acks(job)
-                if job.pending:
-                    if not self._resend(job):
-                        break
-                    continue
-                if job.acked_by and not job.missing_by:
-                    break
-                if job.probes >= 5:
-                    break
-                job.probes += 1
-                self._set(job, "wartet auf Antwort", "frage nach (%d/5)" % job.probes)
-                self._send_chunks(job, [n - 1])
+            if not (job.acked_by and not job.missing_by):
+                self._ack_loop(job)
         finally:
             if loud and cfg0:
                 try:
@@ -1123,36 +1195,92 @@ class Mailbox:
         else:
             self._finish_job(job, "keine Antwort", "keine Bestätigung")
 
-    def _send_chunks(self, job, idxs):
+    def _run_fast(self, job, fast, cfg0, loud_dbm):
+        """Datei-Tempo: Angebot auf dem normalen Kanal, dann alles auf den schnellen Werten senden und nachsenden,
+        danach zurück. True = erledigt (alle vollständig, oder einige haben geantwortet – wer noch Lücken hat, meldet
+        sie auf dem normalen Kanal); False = dort hat niemand geantwortet: normal senden."""
+        role, m, n = job.role, self.modems[job.role], len(job.chunks)
+        offer = offer_build(job.params["xfer"], fast["offer_hz"], fast["bw_hz"], fast["sf"], fast["cr"], n,
+                            len(job.data))
+        self._set(job, "kündigt an", "schnelle Übertragung (SF%d, %d kHz)" % (fast["sf"], fast["bw_hz"] // 1000))
+        self._send(role, lr_build(LR_OFFER, self.me, random.getrandbits(32), self.call, "", offer), job=job)
+        time.sleep(1.2)                         # Empfänger stellen in der Zeit um
+        try:
+            apply_cfg(m, fast)
+        except Exception as e:
+            log.warning("Auftrag %s: schneller Kanal: %s", job.id, e)
+            return False
+        log.info("Auftrag %s: schneller Kanal SF%d, %d kHz, %s dBm", job.id, fast["sf"], fast["bw_hz"] // 1000,
+                 fast["power"])
+        try:
+            self._set(job, "sendet", "sende %d Teile schnell" % n)
+            self._send_chunks(job, list(range(n)), fast=True)
+            self._ack_loop(job, fast=True)
+        finally:
+            try:
+                apply_cfg(m, cfg0, power=int(loud_dbm) if loud_dbm else None)
+            except Exception as e:
+                log.warning("Auftrag %s: zurück auf den normalen Kanal: %s", job.id, e)
+        if job.acked_by or job.cancelled:
+            job.probes = 0
+            job.policy = ResendPolicy()         # Nachzügler auf dem normalen Kanal: Nachsenden neu zählen
+            return True
+        log.info("Auftrag %s: keine Antwort auf dem schnellen Kanal – sende mit den normalen Werten", job.id)
+        with self.lock:
+            job.sent.clear()
+            job.pending.clear()
+            job.missing_by.clear()
+            job.policy = ResendPolicy()
+            job.round = job.probes = 0
+        return False
+
+    def _ack_loop(self, job, fast=False):
+        """Rückmeldungen abwarten, Fehlendes nachsenden, nachfragen – bis alle fertig sind oder nichts mehr kommt."""
+        n = len(job.chunks)
+        while not job.cancelled:
+            self._await_acks(job, fast)
+            if job.pending:
+                if not self._resend(job, fast):
+                    break
+                continue
+            if job.acked_by and not job.missing_by:
+                break
+            if job.probes >= 5:
+                break
+            job.probes += 1
+            self._set(job, "wartet auf Antwort", "frage nach (%d/5)" % job.probes)
+            self._send_chunks(job, [n - 1], fast)
+
+    def _send_chunks(self, job, idxs, fast=False):
         role = job.role
         for k, i in enumerate(idxs):
             if job.cancelled:
                 return
             self._drain(role)
             pkt = lr_build(LR_FILE, self.me, random.getrandbits(32), self.call, "", job.chunks[i])
-            self._send(role, pkt, job=job)
+            self._send(role, pkt, careful=False if fast else None, job=job)
             job.sent.add(i)
             if job.round == 0:
                 job.progress = len(job.sent) / len(job.chunks)
             self._push_job(job, force=False)
-            time.sleep(0.15)
+            time.sleep(0.01 if fast else 0.15)
 
-    def _await_acks(self, job):
+    def _await_acks(self, job, fast=False):
         """Auf Rückmeldungen warten; kurz sammeln, wenn welche kommen."""
         role = job.role
-        end = mono() + 8 + job.probes * 2
+        end = mono() + (2 if fast else 8 + job.probes * 2)
         first = None
         while mono() < end and not job.cancelled:
             self._drain(role, block=0.2)
             with self.lock:
                 if job.pending:
                     first = first or mono()
-                    if mono() - first > 1.5:
+                    if mono() - first > (0.3 if fast else 1.5):
                         return
                 elif job.acked_by and not job.missing_by:
                     return
 
-    def _resend(self, job):
+    def _resend(self, job, fast=False):
         with self.lock:
             miss = sorted(job.pending)
             job.pending.clear()
@@ -1164,7 +1292,7 @@ class Mailbox:
         job.round += 1
         job.probes = 0
         self._set(job, "sendet nach", "Runde %d: %d fehlende Teile" % (job.round, len(miss)))
-        self._send_chunks(job, miss)
+        self._send_chunks(job, miss, fast)
         return True
 
     def _finish_job(self, job, state, info):
@@ -1289,7 +1417,7 @@ class Mailbox:
             time.sleep(period if len(checked) == len(self.modems) else period / 5)
             for role, m in self.modems.items():
                 c = (self.settings.get("radio") or {}).get(role)
-                if role in self.busy or role in self.scanning or not c:
+                if role in self.busy or role in self.scanning or role in self.fast_rx or not c:
                     seen.pop(role, None)
                     continue
                 try:
@@ -1432,7 +1560,7 @@ class Mailbox:
         if op == "time":
             return {"t": time.time(), "source": CLOCK.source}
         if op == "hello":
-            return {"version": 1, "caps": ["sync", "lrfile", "scan", "own", "keep", "app", "security", "mesh", "i2c", "lang"], "head": self.last_id,
+            return {"version": 1, "caps": ["sync", "lrfile", "lrfast", "scan", "own", "keep", "app", "security", "mesh", "i2c", "lang"], "head": self.last_id,
                     "own_head": self.own_last, "node": self.node_id,
                     "settings": self.settings, "jobs": [nodelang.tr_fields(j.public()) for j in self.jobs],
                     "scan": self.scan_result, "status": self.status(),

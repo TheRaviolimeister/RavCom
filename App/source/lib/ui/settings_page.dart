@@ -9,6 +9,7 @@ import '../core/updater.dart';
 import '../geo/compass.dart';
 import '../geo/coords.dart';
 import '../geo/tiles.dart';
+import '../mesh/lr_file.dart';
 import '../mesh/meshtastic.dart';
 import '../state/app.dart';
 import '../state/app_state.dart';
@@ -79,6 +80,14 @@ class _SettingsPageState extends State<SettingsPage> {
           _save();
         },
       );
+
+  String _tempoAutoLabel() {
+    final sl = app.lrSlot;
+    if (sl == null) return tr('Automatisch');
+    final now = app.fileTempoNow(sl);
+    final name = switch (now) { FileTempo.fast => tr('schnell'), FileTempo.faster => tr('sehr schnell'), _ => tr('Reichweite') };
+    return tr('Automatisch (jetzt: {0})', [name]);
+  }
 
   /// Alle Abschnitte (Reihenfolge = _Cat.sections).
   List<Widget> _sections(BuildContext context) {
@@ -425,6 +434,18 @@ class _SettingsPageState extends State<SettingsPage> {
               st.lrAutoAck = v;
               _save();
             }),
+          ),
+          _drop<int>(tr('Datei-Tempo (Bilder, Dateien)'), st.lrFileTempo, {
+            FileTempo.auto: _tempoAutoLabel(),
+            FileTempo.reach: tr('Reichweite (normale LR-Werte)'),
+            FileTempo.fast: tr('Schnell (SF7 · 250 kHz, etwa 6× schneller)'),
+            FileTempo.faster: tr('Sehr schnell (SF6 · 500 kHz, etwa 20× schneller)'),
+          }, (v) => st.lrFileTempo = v),
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 8),
+            child: Text(
+                tr('Schneller heißt: kürzere Reichweite. Die Datei wird auf dem normalen Kanal angekündigt, dann senden und empfangen beide kurz mit den schnellen Werten. Antwortet dort niemand (zu weit weg oder ältere Version), geht sie automatisch mit den normalen Werten raus. „Automatisch“ wählt nach dem Signal der zuletzt gehörten Stationen. Die Bildqualität ändert sich nicht.'),
+                style: Theme.of(context).textTheme.bodySmall),
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,

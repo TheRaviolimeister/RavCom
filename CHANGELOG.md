@@ -1,7 +1,13 @@
 # Changelog
 
-## 1.11.1
+## 1.12.0
 
+- **File speed for LR radio 70 cm** (Settings → LR radio 70 cm → File speed): pictures and files can go
+  out about 6× (SF7, 250 kHz) or 20× faster (SF6, 500 kHz) on the same frequency, original quality
+  included. The file is announced on the normal channel, the sender and the receivers switch to the fast
+  settings for the transfer and come back afterwards. Stations that do not answer there (too far away, older
+  version) get the file with the normal settings. *Automatic* (default) chooses by the signal of the stations
+  heard recently. Works with the app alone and through the node (node software 1.7.0).
 - **Windows app starts on PCs without the Visual C++ runtime:** the three Microsoft runtime files
   (vcruntime140.dll, vcruntime140_1.dll, msvcp140.dll) now come with the app. Before, a fresh Windows (for example a
   tablet) reported them as missing.
