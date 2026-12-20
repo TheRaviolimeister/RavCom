@@ -375,8 +375,43 @@ jobs:
           name: node
           path: LR2021-Node-update-*.tar.gz
 
+  sdcard:
+    # fresh SD card image for the RavCom Flasher: base image (last real image build) + this node package,
+    # installed like an update on the node (Node/build/refresh_sd.sh). Optional: without it the release goes out
+    # and the flasher keeps using the newest image of an older release.
+    needs: [version, node]
+    runs-on: ubuntu-latest
+    env:
+      SD_BASE: v1.9.0          # release with the base image (RavCom-Node-SD-*.img.gz from build_image.sh)
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: node
+          path: pkg
+      - name: Base image
+        run: |
+          gh release download "$SD_BASE" -R "${{ github.repository }}" -p 'RavCom-Node-SD-*.img.gz*' -D base
+          cd base && sha256sum -c *.sha256
+      - name: Refresh image with this node package
+        run: |
+          (sudo apt-get update -qq && sudo apt-get install -y -qq zerofree pigz) >/dev/null || true   # optional: smaller, faster
+          v=${{ needs.version.outputs.v }}
+          mkdir sd
+          sudo TMPDIR="$RUNNER_TEMP" bash Node/build/refresh_sd.sh base/RavCom-Node-SD-*.img.gz \
+            "pkg/LR2021-Node-update-$v.tar.gz" "$PWD/sd/RavCom-Node-SD-$v.img.gz"
+          sudo chown -R "$(id -u):$(id -g)" sd
+          ls -l sd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdcard
+          path: sd/*
+          retention-days: 3
+          compression-level: 0
+
   release:
-    needs: [version, android, windows, linux, ios, firmware, node]
+    needs: [version, android, windows, linux, ios, firmware, node, sdcard]
     # iOS is optional: if no macOS runner is available, the release goes out without a new iOS build and the
     # iOS app (AltStore/SideStore source) stays on its previous version; rebuild later with workflow_dispatch
     if: >-
@@ -458,6 +493,8 @@ jobs:
           v, repo = os.environ["V"], os.environ["REPO"]
           assets = {}
           for name in sorted(os.listdir("out")):
+              if name.startswith("RavCom-Node-SD-"):
+                  continue                 # too big for the mirror; the flasher takes it from the release
               path = os.path.join("out", name)
               data = open(path, "rb").read()
               assets[name] = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
@@ -471,6 +508,7 @@ jobs:
           EOF
           mkdir dist
           cp out/* dist/
+          rm -f dist/RavCom-Node-SD-*
           cp keep/* dist/ 2>/dev/null || true
           mv out-latest.json dist/latest.json
           cd dist
