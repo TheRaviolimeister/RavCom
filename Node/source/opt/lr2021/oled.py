@@ -32,7 +32,7 @@ EN = {
     "Verbindung": "Connection", "Funk": "Radio", "Messwerte": "Sensors", "Anzeige ok": "Display OK",
     "R": "N", "Senden": "Sending", "Empfange": "Receiving", "Teile": "parts", "noch": "left",
     "Gesendet": "Sent", "Empfangen": "Received", "bei": "at", "von": "from", "Dauer": "Time", "Runde": "Round",
-    "fehlen": "missing", "wartet auf Antwort": "waiting for an answer", "Ankündigung": "announcing",
+    "fehlen": "missing", "warte auf OK": "awaiting OK", "Ankündigung": "announcing",
     "Verbindung abgerissen?": "connection lost?", "Nicht angekommen": "Not delivered", "an alle": "to all",
     "unvollständig": "incomplete", "keine Antwort": "no answer", "abgebrochen": "cancelled", "fehler": "error",
     "Mo": "Mon", "Di": "Tue", "Mi": "Wed", "Do": "Thu", "Fr": "Fri", "Sa": "Sat", "So": "Sun",
@@ -739,7 +739,7 @@ class Display:
         elif t["eta"] is not None and t["progress"] < 1:
             s = "%s %s" % (self.tr("noch"), self.mmss(t["eta"]))
         elif out and t["state"] == "wartet auf Antwort":
-            s = self.tr("wartet auf Antwort")
+            s = self.tr("warte auf OK")
         elif out and t["state"] == "kündigt an":
             s = self.tr("Ankündigung")
         else:
