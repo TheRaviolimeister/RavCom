@@ -1,0 +1,47 @@
+{
+ "version": "1.12.2",
+ "page": "https://github.com/TheRaviolimeister/RavCom/releases/tag/v1.12.2",
+ "notes": "\n- **Display shows file transfers:** while the node sends or receives a file over LR radio, the I\u00b2C display stops\n  changing pages and shows the progress: percent, a bar with one box per part (missing parts stay empty), parts done,\n  time so far and time left, the radio settings and, for resends, the round and the missing parts. Afterwards it shows\n  the result for a few seconds (sent to / received from whom, size, time). Switch: Settings \u2192 I\u00b2C devices \u2192 display \u2192\n  *Show file transfers* (on by default). Node software 1.8.1.\n- **Transfer screens:** the display says what is on its way (picture, voice message, video, text or file) with a\n  matching symbol, packets fly between the symbol and an antenna, and it switches between three views: progress,\n  a progress curve with forecast and speed, and the transmit power (dBm, mW, airtime per part) or the received\n  signal (dBm, SNR, bars and a level per received part). The result screen draws its check mark.\n- **Display pages your way:** Settings \u2192 I\u00b2C devices \u2192 display \u2192 *Pages and sequence*: tick the pages, drag them\n  into your order and give each page its own time. *During a transfer* has its own list (progress, history, radio)\n  with order and times, plus how long the result stays. *Advanced*: sliding page changes, the time line under the\n  title and the speed of scrolling text (or off).\n- **New look for all display pages:** small symbols (antenna, signal bars, battery, envelope, Wi-Fi, GPS satellite,\n  sensor icons) and gentle motion: a packet travelling through a little mesh on the overview, a blinking colon and a\n  seconds bar on the clock, a \"listening\" wave per modem on the radio page that jumps when a packet comes in, long\n  messages scroll, and pages slide in from the side. A dotted line under the title fills up until the next page.\n\n",
+ "assets": {
+  "LR2021-Modem-A.bin": {
+   "size": 518208,
+   "sha256": "5652e395874b3a4592711e8d286ed9efb65327f1a8c6851e27656e9976c38647"
+  },
+  "LR2021-Modem-B.bin": {
+   "size": 517792,
+   "sha256": "287a23362632b3967c57897c127ac23774ad75282b6bce59a0d2d9d7b3c12589"
+  },
+  "LR2021-Node-android.apk": {
+   "size": 65662496,
+   "sha256": "f9e83cc26a9e8f2f3f3d4f0c42ce5fbbcd62e21de50993347c824db7c62d0641"
+  },
+  "LR2021-Node-ios.ipa": {
+   "size": 11564518,
+   "sha256": "de892614468007bf01650fb2ed2a4a5631fc553545cdcc5418de1822b0dda32f"
+  },
+  "LR2021-Node-linux-x64.tar.gz": {
+   "size": 12126820,
+   "sha256": "d52967a5f956d20f86a89b04fe600ed9f65e2ab1eaef671c143b02ef2bca3c18"
+  },
+  "LR2021-Node-update-1.12.2.tar.gz": {
+   "size": 8927616,
+   "sha256": "270ce0a20af291a63cb1b3209ee6fc38ea9e7dc5def8f9d2f7e9a8c73610de3b"
+  },
+  "LR2021-Node-windows-x64.zip": {
+   "size": 15404543,
+   "sha256": "e4011e208a9919a16bac892855bb4c727f25101eb0a6fdc50b303bb20fe339b7"
+  },
+  "RavCom-Flasher.zip": {
+   "size": 25658,
+   "sha256": "869d358bad0c1c8723659a98ed879fefd3a277f0c7cdd095cee515979f223fce"
+  },
+  "SHA256SUMS.txt": {
+   "size": 1003,
+   "sha256": "77d221bd96fa8f2cc999e1e94ea38231b75e1806898c79a4104536fef52acb37"
+  },
+  "altstore-source.json": {
+   "size": 1096,
+   "sha256": "028d8c00aa6b687ce654b025a408c8524ee24a6f774057a9b240112330b1e48f"
+  }
+ }
+}

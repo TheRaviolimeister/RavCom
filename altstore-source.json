@@ -1,0 +1,26 @@
+{
+  "name": "LR2021 Node",
+  "identifier": "io.github.theraviolimeister.lr2021node",
+  "sourceURL": "https://raw.githubusercontent.com/TheRaviolimeister/RavCom/dist/altstore-source.json",
+  "apps": [{
+    "name": "LR2021 Node",
+    "bundleIdentifier": "de.lr2021.lr2021App",
+    "developerName": "Raviolimeister",
+    "subtitle": "LoRa mesh node control",
+    "localizedDescription": "App for the LR2021 Node: Meshtastic, MeshCore and LR radio chat, map, radar and node control.",
+    "iconURL": "https://raw.githubusercontent.com/TheRaviolimeister/RavCom/main/App/source/tools/icons/icon_1024.png",
+    "tintColor": "F2A33A",
+    "version": "1.12.2",
+    "versionDate": "2026-12-20T18:07:56Z",
+    "downloadURL": "https://raw.githubusercontent.com/TheRaviolimeister/RavCom/dist/LR2021-Node-ios.ipa",
+    "size": 11564518,
+    "versions": [{
+      "version": "1.12.2",
+      "date": "2026-12-20T18:07:56Z",
+      "downloadURL": "https://raw.githubusercontent.com/TheRaviolimeister/RavCom/dist/LR2021-Node-ios.ipa",
+      "size": 11564518,
+      "minOSVersion": "15.0"
+    }]
+  }],
+  "news": []
+}
