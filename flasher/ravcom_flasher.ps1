@@ -722,7 +722,11 @@ $form.Controls.Add($log)
 $foot = New-Label ('RavCom by Raviolimeister (RAV1805) · no warranty') 16 640 628 22 'muted'
 $form.Controls.Add($foot)
 
-function Add-Log([string]$s) { $log.AppendText($s + "`r`n") }
+$LogFile = Join-Path $Cache 'flasher.log'
+function Add-Log([string]$s) {
+  $log.AppendText($s + "`r`n")
+  try { Add-Content -Encoding UTF8 -Path $LogFile -Value ('{0:yyyy-MM-dd HH:mm:ss}  {1}' -f (Get-Date), $s) } catch { }
+}
 
 function Apply-Theme {
   Set-Palette
@@ -860,6 +864,8 @@ $timer.Add_Tick({
 
 function Start-Job2($job) {
   $log.Clear()
+  try { if ((Test-Path $LogFile) -and (Get-Item $LogFile).Length -gt 1MB) { Remove-Item -Force $LogFile } } catch { }
+  Add-Log ('--- {0} · {1}' -f $job.Kind, $job.Version)
   $script:sync = [hashtable]::Synchronized(@{ Log = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList)); Pct = 0; Status = ''; Done = $false; Ok = $false; Cancel = $false; Info = '' })
   $rs = [runspacefactory]::CreateRunspace()
   $rs.Open()
