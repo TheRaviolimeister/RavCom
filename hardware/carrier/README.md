@@ -8,8 +8,7 @@ board, and the small SMD parts can be assembled by the PCB manufacturer. The 868
 
 ![Top](fabrication/top.png)
 
-> Revision 1.3 has not been manufactured yet. Before ordering, print `fabrication/layout.svg` at
-> 100 % and check the header positions against your own modules.
+> The design files are not public yet – see [Design files](#design-files).
 
 ## Layout
 
@@ -159,7 +158,7 @@ USB data lines have a fixed fan-out (0.5 mm pin pitch).
 
 ## Checks of the design
 
-`check_board.py` and the design rule check cover:
+The design checks (design rule check and an own connection check) cover:
 
 - every connection against the pin names of the modules and parts (ESP32-S3-DevKitC-1, Core2021,
   Orange Pi Zero 2W header from the vendor's pin table, firmware pin numbers, CH340C, USBLC6-2SC6,
@@ -167,7 +166,7 @@ USB data lines have a fixed fan-out (0.5 mm pin pitch).
   the complete topology of the front end (match, traps, low-pass, supply feeds, control lines) and
   its supply voltage (4.68 V, recommended 4.0–4.8 V);
 - no net with only one connection, no short, all nets connected; in addition to the design rule check
-  `check_board.py` compares every piece of copper (tracks, vias, pads, planes) with every other one of a
+  the connection check compares every piece of copper (tracks, vias, pads, planes) with every other one of a
   different net and reports anything touching or closer than 0.15 mm; minimum distance between parts
   (0.25 mm between the outlines; small passives and the front-end chips may touch outlines, which
   still leaves at least 0.5 mm between the bodies);
@@ -195,22 +194,9 @@ not, bridge R2/R3 with a 0402 0 Ω resistor or a solder bridge. Leave the IPEX s
 - Effect measured on the perfboard prototype after bridging: about +52 dB on the 2.4 GHz link
   between the two modules, about +39 dB at 433 MHz and about +25 dB at 868 MHz.
 
-## Ordering (e.g. JLCPCB)
+## Design files
 
-1. Upload `fabrication/lr2021-carrier-gerber.zip`. Settings: 2 layers, **1.6 mm**, 1 oz copper,
-   FR4, any colour, HASL or ENIG. (The RF line width is calculated for this stack-up.)
-2. For assembly: enable "PCB Assembly", top side, upload `fabrication/bom.csv` and
-   `fabrication/cpl.csv`. The SMA connectors are through-hole parts – choose the option that
-   includes through-hole assembly, or solder them yourself. Check the parts preview: diodes
-   (D1–D4), transistors (Q1–Q6), the front end U8 and its LDO U9 (pin 1 mark), U6/U7, the Qwiic
-   sockets and the SMA connectors must match the marks on the board; correct the rotation there if
-   needed.
-3. The remaining through-hole parts are soldered by hand, see `fabrication/hand-solder.csv`.
-
-Other assembly services (NextPCB, PCBWay, …) need manufacturer part numbers and often Excel files:
-use `fabrication/bom-mpn.xlsx` (or `.csv`: designators, quantity per board, manufacturer part
-number, manufacturer, LCSC number) as BOM and `fabrication/cpl.xlsx` as centroid / pick-and-place
-file. `make_assembly_files.py` creates them from `bom.csv` and `cpl.csv` (also for `filter868`).
+The design files (KiCad board, Gerber, bill of materials, placement) are not public yet. They will be published here once the board has been tested.
 
 ## Assembly
 
@@ -225,7 +211,7 @@ file. `make_assembly_files.py` creates them from `bom.csv` and `cpl.csv` (also f
 | J2 | JST-XH 5-pin | GPS: 3V3, GND, TX, RX, PPS – labels = pins of the GPS module (GPS TX to “TX”) |
 | J3 | pin header 1×3 | console adapter (optional, e.g. CP2102): GND, RXD, TXD – labels = pins of the adapter (adapter RXD to “RXD”); no supply pin |
 | J21 | USB-C (assembled) | USB console, see above |
-| J22 | female header 1×5 | 868 MHz filter module ([hardware/filter868](../filter868)); without a module bridge pin 2 and pin 4 |
+| J22 | female header 1×5 | 868 MHz filter module ([filter module](../filter868/README.md)); without a module bridge pin 2 and pin 4 |
 | J4, J12 | pin header 1×4 | I²C: GND, VCC (3.3 V), SCL, SDA |
 | J6–J11, J17–J20 | JST SH 4-pin (Qwiic) | I²C: GND, 3.3 V, SDA, SCL (assembled) |
 
@@ -251,27 +237,6 @@ identifies the two modems by their role (GET_INFO), so nothing has to be configu
 ESP32 ↔ LR2021 as in [assembly.md](../../docs/hardware/assembly.md), plus DIO7 → GPIO8 and
 DIO8 → GPIO9. ESP32 A also controls the 868 MHz front end: GPIO42 = CSD, GPIO41 = CPS,
 GPIO40 = CTX.
-
-## Files
-
-| File | Content |
-|---|---|
-| `generate_board.py` | generates the complete board (footprints, placement, nets, RF lines, routing, ground planes) |
-| `astar.c` | path search used by the router (compiled automatically with gcc) |
-| `make_outputs.py` | design rule check, Gerber/drill, BOM, placement, renders |
-| `check_board.py` | checks every connection against the pin names of the modules, track lengths and part spacing |
-| `lr2021-carrier.kicad_pcb` | the KiCad 9 board – can be opened and edited in KiCad |
-| `netlist.json` | all connections |
-| `fabrication/` | files for ordering and pictures |
-| `../filter868/` | the plug-in 868 MHz filter module (own small board) |
-
-Rebuild (Linux or WSL with KiCad 9, `python3-numpy`, `python3-scipy`, `gcc`):
-
-```
-python3 generate_board.py
-python3 make_outputs.py
-python3 check_board.py
-```
 
 ---
 

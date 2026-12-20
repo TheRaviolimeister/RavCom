@@ -22,7 +22,7 @@ USB or a serial cable.
 
 Full part list: [docs/hardware/parts-list.md](docs/hardware/parts-list.md) ·
 assembly and wiring: [docs/hardware/assembly.md](docs/hardware/assembly.md) ·
-carrier PCB (ready to order): [hardware/carrier](hardware/carrier/README.md)
+carrier PCB: [hardware/carrier](hardware/carrier/README.md) (design files follow later)
 
 ## Software
 
@@ -66,7 +66,7 @@ The app enforces the legal power limits for the license-free bands.
 
 - Part list: [docs/hardware/parts-list.md](docs/hardware/parts-list.md)
 - Assembly and wiring: [docs/hardware/assembly.md](docs/hardware/assembly.md)
-- Carrier PCB (KiCad, Gerber, BOM): [hardware/carrier](hardware/carrier/README.md)
+- Carrier PCB: [hardware/carrier](hardware/carrier/README.md) (design files follow later)
 - ESP32 firmware: [docs/firmware.md](docs/firmware.md)
 - Node software (SD card): [docs/node.md](docs/node.md)
 - App: [docs/app.md](docs/app.md)

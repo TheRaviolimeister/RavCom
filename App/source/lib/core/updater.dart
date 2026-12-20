@@ -14,7 +14,7 @@ import '../i18n.dart';
 import 'plat.dart';
 
 /// Version dieser App (beim Bauen per --dart-define=APP_VERSION=… gesetzt).
-const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '1.12.0');
+const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '1.12.1');
 
 /// GitHub-Repository mit den Releases (beim Bauen per --dart-define=UPDATE_REPO=besitzer/name gesetzt).
 const updateRepo = String.fromEnvironment('UPDATE_REPO', defaultValue: 'TheRaviolimeister/RavCom');

@@ -6,12 +6,12 @@ import 'package:lr2021_app/mesh/aprs.dart';
 
 void main() {
   test('APRS: unkomprimierte Position mit LoRa-Kopf', () {
-    final raw = Uint8List.fromList([0x3C, 0xFF, 0x01, ...utf8.encode('DO1ABC-7>APLRT1,WIDE1-1:!5307.92N/00946.71E>Test 123')]);
+    final raw = Uint8List.fromList([0x3C, 0xFF, 0x01, ...utf8.encode('DO1ABC-7>APLRT1,WIDE1-1:!5230.98N/01322.66E>Test 123')]);
     final p = parseAprs(raw)!;
     expect(p.src, 'DO1ABC-7');
     expect(p.path, ['WIDE1-1']);
-    expect(p.lat, closeTo(53.1320, 0.0001));
-    expect(p.lon, closeTo(9.7785, 0.0001));
+    expect(p.lat, closeTo(52.5163, 0.0001));
+    expect(p.lon, closeTo(13.3777, 0.0001));
     expect(p.symCode, '>');
     expect(p.comment, 'Test 123');
   });
@@ -38,10 +38,10 @@ void main() {
   });
 
   test('APRS: eigene Bake lesbar', () {
-    final info = aprsPositionInfo(53.13202, -9.77851, symCode: '-', comment: 'RavCom');
+    final info = aprsPositionInfo(52.51630, -13.37770, symCode: '-', comment: 'RavCom');
     final p = parseTnc2('DO1ABC>$aprsTocall:$info')!;
-    expect(p.lat, closeTo(53.13202, 0.0002));
-    expect(p.lon, closeTo(-9.77851, 0.0002));
+    expect(p.lat, closeTo(52.51630, 0.0002));
+    expect(p.lon, closeTo(-13.37770, 0.0002));
     expect(p.comment, 'RavCom');
   });
 }

@@ -34,23 +34,13 @@ pin 2 and pin 4 of J22 with a short wire instead and set the filter loss of the 
 to 0 (`lrmodem.py fe --filter-loss 0`, see [firmware.md](../../docs/firmware.md)); the factory value
 of 3 dB assumes this module.
 
-## Ordering and assembly
+## Assembly
 
-1. Upload `fabrication/filter868-gerber.zip`: 2 layers, **1.6 mm**, 1 oz.
-2. SMD assembly: `fabrication/bom.csv` and `fabrication/cpl.csv` (one part, FL1). Or solder FL1 by
-   hand with hot air (pads are underneath the part).
-3. Pin header (`fabrication/hand-solder.csv`): insert it from the **bottom** side (plastic underneath,
-   long pins pointing down), solder on the top. The module then plugs into J22 with the filter facing
-   up and the board pointing away from the front end; the orientation of the two ports does not
-   matter (the filter works in both directions).
+The pin header is inserted from the **bottom** side (plastic underneath, long pins pointing down) and soldered on the top. The module then plugs into J22 with the filter facing up and the board pointing away from the front end; the orientation of the two ports does not matter (the filter works in both directions).
 
-## Rebuild
+## Design files
 
-Linux or WSL with KiCad 9:
-
-```
-python3 generate_filter.py
-```
+The design files (KiCad board, Gerber, bill of materials, placement) are not public yet. They will be published here once the board has been tested.
 
 ---
 
