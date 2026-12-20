@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/bytes.dart';
+import '../core/modem.dart' show LoraCfg, fmtBw;
 import '../core/updater.dart';
 import '../geo/compass.dart';
 import '../geo/coords.dart';
@@ -15,6 +16,7 @@ import '../state/app.dart';
 import '../state/app_state.dart';
 import '../state/models.dart';
 import 'i2c_section.dart';
+import 'radio_page.dart';
 import 'theme.dart';
 import 'widgets.dart';
 import '../i18n.dart';
@@ -440,11 +442,43 @@ class _SettingsPageState extends State<SettingsPage> {
             FileTempo.reach: tr('Reichweite (normale LR-Werte)'),
             FileTempo.fast: tr('Schnell (SF7 · 250 kHz, etwa 6× schneller)'),
             FileTempo.faster: tr('Sehr schnell (SF6 · 500 kHz, etwa 20× schneller)'),
+            FileTempo.custom: tr('Eigene Werte (Spreizfaktor und Bandbreite wählen)'),
           }, (v) => st.lrFileTempo = v),
+          if (st.lrFileTempo == FileTempo.custom) ...[
+            const SizedBox(height: 8),
+            Row(children: [
+              Expanded(
+                child: _drop<int>(tr('Spreizfaktor für Dateien'), st.lrTempoSf, {for (var i = 5; i <= 12; i++) i: 'SF$i'},
+                    (v) => st.lrTempoSf = v),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _drop<int>(tr('Bandbreite für Dateien'), st.lrTempoBw, {for (final b in FileTempo.customBws) b: fmtBw(b)},
+                    (v) => st.lrTempoBw = v),
+              ),
+            ]),
+            Builder(builder: (context) {
+              final n = st.lrCfg;
+              final c = LoraCfg(freqHz: n.freqHz, bwHz: st.lrTempoBw, sf: st.lrTempoSf, cr: 5, sync: n.sync, powerDbm: 0, preamble: 12);
+              final tf = c.airtimeMs(LrFileProto.chunkSize24 + 30), tn = n.airtimeMs(LrFileProto.chunkSize + 30);
+              final sl = app.lrSlot;
+              final used = sl == null || app.fileTempoCfg(sl) != null;
+              return Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                    used
+                        ? tr('Ein Dateiteil braucht {0} ms statt {1} ms – etwa {2}× schneller.', [tf.round(), tn.round(), (tn / tf).toStringAsFixed(1)])
+                        : tr('Diese Werte sind nicht deutlich schneller als der normale Kanal (oder dort nicht erlaubt) – Dateien gehen dann mit den normalen Werten.'),
+                    style: TextStyle(fontSize: 12, color: used ? context.rc.muted : context.rc.warn)),
+              );
+            }),
+          ],
           Padding(
             padding: const EdgeInsets.only(top: 4, bottom: 8),
             child: Text(
-                tr('Schneller heißt: kürzere Reichweite. Die Datei wird auf dem normalen Kanal angekündigt, dann senden und empfangen beide kurz mit den schnellen Werten. Antwortet dort niemand (zu weit weg oder ältere Version), geht sie automatisch mit den normalen Werten raus. „Automatisch“ wählt nach dem Signal der zuletzt gehörten Stationen. Die Bildqualität ändert sich nicht.'),
+                tr('Schneller heißt: kürzere Reichweite. Die Datei wird auf dem normalen Kanal angekündigt, dann senden und empfangen beide kurz mit den schnellen Werten. Antwortet dort niemand (zu weit weg oder ältere Version), geht sie automatisch mit den normalen Werten raus. „Automatisch“ wählt nach dem Signal der zuletzt gehörten Stationen. Die Bildqualität ändert sich nicht.') +
+                    ' ' +
+                    tr('Die Empfänger stellen sich für die Übertragung von selbst auf die angekündigten Werte um und danach wieder zurück – ihr eigener Kanal bleibt, wie er ist.'),
                 style: Theme.of(context).textTheme.bodySmall),
           ),
           SwitchListTile(
@@ -555,7 +589,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ]),
       ),
-      if (!Plat.web) const _MapCacheSection(),
+      if (!Plat.web) const _MapCacheSection() else const SizedBox.shrink(), // Platz halten: Nummern unten gelten überall
       Section(
         title: tr('Verbindung'),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -714,13 +748,24 @@ class _SettingsPageState extends State<SettingsPage> {
           Text(tr('RavCom App {0} · Modem-Protokoll v1', [appVersion]), style: mono(context, size: 11.5, color: rc.muted)),
         ]),
       ),
-      const _FreqCorrSection(), // 9
-      const _MapSettingsSection(), // 10
-      const _UpdateSection(), // 11
-      const _GuideSection(), // 12
-      const _SecuritySection(), // 13
-      const _AprsSection(), // 14
-      const I2cSection(), // 15
+      // nicht const: sonst baut Flutter die Abschnitte bei app.changed() nicht neu (Schalter sprangen sichtbar zurück)
+      // ignore: prefer_const_constructors
+      _FreqCorrSection(), // 9
+      // ignore: prefer_const_constructors
+      _MapSettingsSection(), // 10
+      // ignore: prefer_const_constructors
+      _UpdateSection(), // 11
+      // ignore: prefer_const_constructors
+      _GuideSection(), // 12
+      // ignore: prefer_const_constructors
+      _SecuritySection(), // 13
+      // ignore: prefer_const_constructors
+      _AprsSection(), // 14
+      // ignore: prefer_const_constructors
+      I2cSection(), // 15
+      const RadioModemSettings(), // 16
+      const _NodeUpdateSection(), // 17
+      const _FeatureGuideSection(), // 18 (hört selbst auf app)
     ];
   }
 
@@ -729,14 +774,14 @@ class _SettingsPageState extends State<SettingsPage> {
   List<_Cat> get _cats {
     final st = app.settings;
     return [
-      _Cat(Icons.menu_book_outlined, tr('Anleitung'), tr('Erste Schritte – hier anfangen'), [12], key: 'guide'),
+      _Cat(Icons.menu_book_outlined, tr('Anleitung'), tr('Erste Schritte und alle Funktionen'), [12, 18], key: 'guide'),
       _Cat(Icons.person_outline, tr('Mein Knoten'),
           '${st.longName}${st.callsign.isNotEmpty ? ' · ${st.callsign}' : ''} · ${st.myNum == 0 ? tr('ID folgt') : nodeIdStr(st.myNum)}', [0], key: 'node'),
       _Cat(Icons.forum_outlined, tr('Meshtastic'),
           tr('{0} Kanal/Kanäle · {1} · Rolle {2}', [st.channels.length, mtPresets[st.mtPreset].name, st.mtRole]), [1], key: 'mesh'),
       _Cat(Icons.settings_input_antenna, tr('Funk und Sendeleistung'),
           tr('{0}{1} · Korrektur {2} / {3} kHz', [st.powerAuto ? tr('Leistung automatisch') : tr('Leistung von Hand'), st.licensed ? tr(' · Lizenz') : '', (st.freqCorrA / 1000).toStringAsFixed(1), (st.freqCorrB / 1000).toStringAsFixed(1)]),
-          [2, 9], key: 'radio'),
+          [16, 2, 9], key: 'radio'),
       _Cat(Icons.my_location, tr('Position und GPS'), '${app.gpsStatus}${st.sharePosition ? tr(' · wird geteilt') : ''}', [3], key: 'gps'),
       _Cat(Icons.cell_tower, tr('LR-Funk 70 cm'), st.lrBeaconMin > 0 ? tr('Bake alle {0} min', [st.lrBeaconMin]) : tr('Bake aus'), [4, 14], key: 'lr'),
       _Cat(Icons.chat_outlined, tr('Chat'), st.sound ? tr('Ton an') : tr('Ton aus'), [5], key: 'chat'),
@@ -747,9 +792,9 @@ class _SettingsPageState extends State<SettingsPage> {
           app.nodeSecurity == null ? tr('Passwort und Bluetooth der Node') : (app.defaultPassword ? tr('Standardpasswort aktiv – bitte ändern') : tr('eigenes Passwort gesetzt')),
           [13], key: 'security'),
       _Cat(Icons.palette_outlined, tr('Darstellung und Daten'), '${st.lang == 'de' ? 'Deutsch' : 'English'} · ${[tr('System'), tr('Hell'), tr('Dunkel')][st.theme.clamp(0, 2)]}', [8], key: 'look'),
-      _Cat(Icons.system_update_outlined, tr('App-Update'),
+      _Cat(Icons.system_update_outlined, tr('Updates (App und Node)'),
           '${tr('Version {0}', [appVersion])}${updater.available != null ? ' · ${tr('Version {0} ist verfügbar.', [updater.available!.version])}' : ''}',
-          [11], key: 'update'),
+          [11, 17], key: 'update'),
     ];
   }
 
@@ -808,6 +853,9 @@ class _SettingsPageState extends State<SettingsPage> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Image.asset(Theme.of(context).brightness == Brightness.dark ? 'assets/wordmark_light.png' : 'assets/wordmark_dark.png',
+                  height: 40, filterQuality: FilterQuality.medium),
+              const SizedBox(height: 8),
               Text(tr('RavCom App {0} · Modem-Protokoll v1', [appVersion]), style: mono(context, size: 11.5, color: rc.muted)),
               const SizedBox(height: 2),
               SelectableText('RavCom by Raviolimeister (RAV1805) · PolyForm Noncommercial 1.0.0 · github.com/$updateRepo',
@@ -939,6 +987,97 @@ class _GuideSection extends StatelessWidget {
   }
 }
 
+/// Anleitung, zweiter Teil: alle Funktionen kurz erklärt, mit Sprung zur passenden Einstellung.
+class _FeatureGuideSection extends StatelessWidget {
+  const _FeatureGuideSection();
+
+  @override
+  Widget build(BuildContext context) {
+    final rc = context.rc;
+    void tab(int i) {
+      Navigator.of(context).popUntil((r) => r.isFirst);
+      app.tabRequest.value = i;
+    }
+
+    Widget item(IconData icon, String title, String text, [List<_Link> links = const []]) => ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: const EdgeInsets.only(left: 40, bottom: 12),
+          expandedCrossAxisAlignment: CrossAxisAlignment.start,
+          leading: Icon(icon, color: rc.hf),
+          title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+          children: [
+            Text(text, style: TextStyle(color: rc.muted, height: 1.35)),
+            if (links.isNotEmpty) ...[const SizedBox(height: 6), Wrap(spacing: 12, children: links)],
+          ],
+        );
+
+    return Section(
+      title: tr('Alle Funktionen'),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(tr('Antippen zum Aufklappen. Die blauen Links springen zur passenden Einstellung.'), style: TextStyle(color: rc.muted)),
+        const SizedBox(height: 8),
+        item(Icons.radio, tr('Funk-Seite'),
+            tr('Die Funk-Seite zeigt nur das Verbinden und je Modul eine kurze Statuszeile. Betriebsart, Kanalwerte, Live-Pegel, Modem-Infos und Werkzeuge findest du unter Einstellungen → Funk und Sendeleistung.'),
+            [_Link(tr('Funk-Seite öffnen'), () => tab(3)), _Link(tr('Funk und Leistung'), () => app.openSettings('radio'))]),
+        item(Icons.tune, tr('Frequenzkorrektur'),
+            tr('Die Quarze der Funkmodule weichen etwas ab (bei RavCom etwa +30 kHz auf 868 MHz). Die App misst die Abweichung an empfangenen Paketen und gleicht sie aus, wenn „Automatisch nachführen“ an ist. Mit „Jetzt messen“ fragt die App die Nachbarn nach ihrer Visitenkarte und misst sofort (bis 90 s, Modul im Meshtastic-Betrieb).'),
+            [_Link(tr('Frequenzkorrektur'), () => app.openSettings('radio'))]),
+        item(Icons.image_outlined, tr('Bilder, Dateien und Sprachnachrichten'),
+            tr('Im LR-Funk-Chat über die Büroklammer: Foto, Galerie, Sprachnachricht oder Datei (bis 1 MB). Am PC und in der Web-App kannst du eine Datei auch einfach ins Chatfenster ziehen. Bilder lassen sich vorher verkleinern. Die Empfänger melden fehlende Teile, die werden nachgesendet, bis alles da ist. Antippen öffnet bzw. lädt die Datei herunter.'),
+            [_Link(tr('Chat öffnen'), () => tab(0)), _Link(tr('Datei-Einstellungen'), () => app.openSettings('lr'))]),
+        item(Icons.speed, tr('Datei-Tempo'),
+            tr('Bilder können schneller übertragen werden: Die Datei wird auf dem normalen Kanal angekündigt, dann stellen Sender und Empfänger kurz auf schnellere Werte um und danach von selbst wieder zurück – der eingestellte Kanal der Empfänger bleibt, wie er ist. „Automatisch“ wählt nach dem Signal der zuletzt gehörten Stationen, „Eigene Werte“ lässt dich Spreizfaktor und Bandbreite selbst wählen. Im Chat siehst du, mit welchen Werten gesendet wird und wie lange es noch dauert. Wer die schnellen Werte nicht empfängt, bekommt die Datei mit den normalen.'),
+            [_Link(tr('Datei-Tempo einstellen'), () => app.openSettings('lr'))]),
+        item(Icons.warning_amber_rounded, tr('LR-Kanal nicht von Hand verstellen'),
+            tr('Alle LR-Funk-Stationen müssen dieselbe Frequenz, Bandbreite und denselben Spreizfaktor haben (Standard 433,650 MHz · 125 kHz · SF9), sonst hören sie sich nicht. Für schnellere Bilder nicht den Kanal ändern, sondern das Datei-Tempo benutzen.'),
+            [_Link(tr('Datei-Tempo einstellen'), () => app.openSettings('lr'))]),
+        item(Icons.wifi_tethering, tr('Dateien über 2,4 GHz'),
+            tr('Mit 2,4-GHz-Antennen gehen Dateien etwa zehnmal schneller auf 2425 MHz, bei kürzerer Reichweite. Die Empfänger müssen es auch eingeschaltet haben.'),
+            [_Link(tr('LR-Funk 70 cm'), () => app.openSettings('lr'))]),
+        item(Icons.inbox_outlined, tr('Postfach der Node'),
+            tr('Die Node empfängt und speichert auch, wenn keine App verbunden ist, beantwortet LR-Nachrichten und sendet Dateiaufträge weiter. Beim Verbinden holt die App alles nach. Eigene Nachrichten liegen ebenfalls auf der Node, so sieht jedes Gerät den ganzen Verlauf.'),
+            [_Link(tr('Aufbewahrung'), () => app.openSettings('look'))]),
+        item(Icons.hub_outlined, tr('Meshtastic auf der Node'),
+            tr('Die Node arbeitet im Meshtastic-Netz auch ohne App: weiterleiten, Visitenkarte, Position, Direktnachrichten mit PKI. Optional können die offizielle Meshtastic-App oder das Meshtastic-Programm am PC über TCP 4403 mit der Node sprechen.'),
+            [_Link(tr('Meshtastic'), () => app.openSettings('mesh'))]),
+        item(Icons.compare_arrows, tr('Brücke 868 ↔ 433 MHz'),
+            tr('Leitet Meshtastic-Nachrichten zwischen dem 868- und dem 433-MHz-Netz weiter (Standard aus, nicht im Amateurfunkbetrieb).'),
+            [_Link(tr('Meshtastic'), () => app.openSettings('mesh'))]),
+        item(Icons.web, tr('Web-App'),
+            tr('Die App läuft auch im Browser, direkt von der Node (http://10.42.0.1/app/). Erst unter Verbindung einschalten. Bilder werden im Browser nur bis zum Neuladen gehalten; danach holt die Web-App sie wieder von der Node, oder du tippst „Von der Node laden“.'),
+            [_Link(tr('Verbindung'), () => app.openSettings('conn'))]),
+        item(Icons.system_update_alt, tr('Updates für App und Node'),
+            tr('Die App sucht beim Start nach neuen Versionen. Die Node-Software lässt sich direkt aus der App aktualisieren: Die App lädt das Paket von GitHub und überträgt es über die bestehende Verbindung (WLAN, Kabel oder Bluetooth) zur Node. Die alte Version bleibt als Sicherung. Die ESP32-Funkmodems aktualisiert die Node danach selbst.'),
+            [_Link(tr('Updates'), () => app.openSettings('update'))]),
+        item(Icons.bluetooth, tr('Bluetooth und iPhone'),
+            tr('Android verbindet sich per Bluetooth (klassisch oder BLE), das iPhone per Bluetooth LE oder WLAN. Neue Kopplungen lassen sich in der Sicherheit sperren.'),
+            [_Link(tr('Verbindung'), () => app.openSettings('conn')), _Link(tr('Sicherheit'), () => app.openSettings('security'))]),
+        item(Icons.location_searching, tr('LoRa-APRS'),
+            tr('Bake, Nachrichten, Digipeater und iGate auf 433,775 MHz über Modul B (Amateurfunk, Rufzeichen nötig).'),
+            [_Link(tr('LR-Funk 70 cm'), () => app.openSettings('lr'))]),
+        item(Icons.travel_explore, tr('Frequenzsuche'),
+            tr('Die Node misst eine Weile, welche Frequenzen im 70-cm-Band belegt sind, und schlägt einen ruhigen Kanal vor.'),
+            [_Link(tr('Funk und Leistung'), () => app.openSettings('radio'))]),
+        item(Icons.hearing, tr('Empfangs-Automatik'),
+            tr('Die Funkmodems schalten den Vorverstärker (Trägerplatine) und den Empfangs-Boost des Funkchips selbst nach dem Störpegel am Standort. Rauschen und Zustand siehst du bei den Modem-Infos.'),
+            [_Link(tr('Funk und Leistung'), () => app.openSettings('radio'))]),
+        item(Icons.explore_outlined, tr('Karte, Radar und Ziel-Navigation'),
+            tr('Knoten und Wegpunkte auf der Karte (auch offline) und im Radar, beide drehen mit dem Kompass. Bei einem Knoten oder Wegpunkt „Hinführen“ zeigt ein großer Pfeil die Richtung. Die Abdeckungskarte zeichnet auf, wo du welche Node empfangen hast.'),
+            [_Link(tr('Karte einstellen'), () => app.openSettings('map'))]),
+        item(Icons.sos, tr('Notruf'),
+            tr('Im Chat sendet der Notruf-Knopf deine Position mit MGRS-Koordinaten an alle.'),
+            [_Link(tr('Chat öffnen'), () => tab(0))]),
+        item(Icons.memory, tr('Display, Sensoren und Uhr (I²C)'),
+            tr('Geräte an den I²C-Buchsen werden gesucht und erkannt. Das Display zeigt Status, Nachrichten oder Messwerte, Sensoren können ins Mesh gesendet werden.'),
+            [_Link(tr('I²C-Geräte einrichten'), () => app.openSettings('i2c'))]),
+        item(Icons.translate, tr('Sprache'),
+            tr('Deutsch oder Englisch – gilt für die App und alles, was die Node anzeigt oder meldet.'),
+            [_Link(tr('Darstellung'), () => app.openSettings('look'))]),
+      ]),
+    );
+  }
+}
+
 /// Sicherheit: ein Passwort für WLAN, Web und Konsole der Node, neue Bluetooth-Kopplungen erlauben.
 class _SecuritySection extends StatefulWidget {
   const _SecuritySection();
@@ -1049,6 +1188,9 @@ class _FreqCorrSection extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text(tr('Der LR2021-Quarz weicht etwas ab (beim Core2021-HF ca. +30 kHz). Die App misst die Abweichung an empfangenen Meshtastic-Paketen (direkt gehört, gutes Signal) und gleicht sie aus.'),
             style: TextStyle(fontSize: 12, color: rc.muted)),
+        const SizedBox(height: 4),
+        Text(tr('„Jetzt messen“ fragt die Nachbarn nach ihrer Visitenkarte und misst bis zu 90 s lang an den Antworten (Modul muss auf Meshtastic stehen).'),
+            style: TextStyle(fontSize: 12, color: rc.muted)),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: Text(tr('Automatisch nachführen')),
@@ -1082,10 +1224,27 @@ class _FreqCorrSection extends StatelessWidget {
                     style: TextStyle(fontSize: 12.5, color: n == 0 ? rc.muted : (avg!.abs() > 1500 ? rc.warn : rc.ok))),
                 if (app.corrInfo[s.role] != null)
                   Text(tr('Zuletzt: {0}', [app.corrInfo[s.role]]), style: TextStyle(fontSize: 11.5, color: rc.muted)),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: n < 3
+                const SizedBox(height: 6),
+                Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  if (app.corrScan.containsKey(s.role))
+                    OutlinedButton.icon(
+                      onPressed: () => app.cancelFreqScan(s),
+                      icon: const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                      label: Text(tr('Messe … {0} Pakete (abbrechen)', [n])),
+                    )
+                  else
+                    FilledButton.tonalIcon(
+                      onPressed: s.connected
+                          ? () async {
+                              final t = await app.scanFreqCorr(s);
+                              if (context.mounted) toast(context, t);
+                            }
+                          : null,
+                      icon: const Icon(Icons.radar, size: 18),
+                      label: Text(tr('Jetzt messen')),
+                    ),
+                  TextButton.icon(
+                    onPressed: n < 3 || app.corrScan.containsKey(s.role)
                         ? null
                         : () async {
                             final t = await app.applyFreqCorr(s);
@@ -1094,7 +1253,7 @@ class _FreqCorrSection extends StatelessWidget {
                     icon: const Icon(Icons.tune, size: 18),
                     label: Text(tr('Messung übernehmen')),
                   ),
-                ),
+                ]),
               ]),
             );
           }),
@@ -1335,6 +1494,11 @@ class _PowerSectionState extends State<_PowerSection> {
     final lim = app.limitFor(s);
     final cfg = app.cfgFor(s, app.modeOf(s));
     final ham = app.hamMode(s);
+    // Korrektur kann sich ändern (Messung, automatisch, von der Node) – Feld nachziehen, außer beim Tippen
+    final cc = s.role == 'A' ? _corrA : _corrB;
+    final cv = s.role == 'A' ? st.freqCorrA : st.freqCorrB;
+    final shown = _num(cc.text);
+    if (shown != null && (shown * 1000).round() != cv) cc.text = (cv / 1000).toStringAsFixed(1);
     return Container(
       margin: const EdgeInsets.only(top: 10),
       padding: const EdgeInsets.all(12),
@@ -1567,6 +1731,94 @@ class _UpdateSection extends StatelessWidget {
             ]),
             const SizedBox(height: 8),
             Text(tr('Updates kommen aus den Releases auf GitHub ({0}).', [updateRepo]), style: TextStyle(fontSize: 12, color: rc.muted)),
+          ]),
+        );
+      },
+    );
+  }
+}
+
+/// Node-Software aus der App aktualisieren (über die bestehende Verbindung zur Node).
+class _NodeUpdateSection extends StatelessWidget {
+  const _NodeUpdateSection();
+
+  @override
+  Widget build(BuildContext context) {
+    final rc = context.rc;
+    return ListenableBuilder(
+      listenable: app,
+      builder: (context, _) {
+        final sw = app.nodeSw;
+        final p = app.nodePkg;
+        final connected = app.boxActive;
+        return Section(
+          title: tr('Node-Software'),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (!connected)
+              Text(tr('Keine Node verbunden. Verbinde die App mit der Node (WLAN, Kabel oder Bluetooth), dann kannst du sie hier aktualisieren.'),
+                  style: TextStyle(fontSize: 12.5, color: rc.muted))
+            else ...[
+              KV(tr('Node'), app.box!.nodeId),
+              KV(tr('Installiert'), sw == null
+                  ? tr('älter als 1.12')
+                  : '${(sw['package'] as String?)?.isNotEmpty == true ? sw['package'] : tr('unbekannt')} (lr2021d ${sw['lr2021d']})'),
+              if (p != null) KV(tr('Verfügbar'), p.version, color: app.nodeUpdateNewer ? rc.ok : null),
+            ],
+            if (app.nodeUpdStatus.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(app.nodeUpdStatus, style: TextStyle(fontSize: 12.5, color: rc.muted)),
+              ),
+            if (app.nodeUpdProgress != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: LinearProgressIndicator(value: app.nodeUpdProgress, color: rc.hf, backgroundColor: rc.panelHi),
+              ),
+            const SizedBox(height: 8),
+            if (Plat.web)
+              Text(tr('In der Web-App geht das nicht (kein Internet im Node-WLAN). Nimm die App auf Handy oder PC, oder die Web-Oberfläche der Node.'),
+                  style: TextStyle(fontSize: 12.5, color: rc.muted))
+            else
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                OutlinedButton.icon(
+                  onPressed: app.nodeUpdBusy ? null : () => app.checkNodeUpdate(),
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: Text(tr('Jetzt suchen')),
+                ),
+                if (connected)
+                  FilledButton.icon(
+                    onPressed: app.nodeUpdBusy || !app.nodeCanUpdate
+                        ? null
+                        : () async {
+                            final again = p != null && !app.nodeUpdateNewer;
+                            final ok = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: Text(tr('Node aktualisieren?')),
+                                content: Text((again ? tr('Die Node hat diese Version schon. Trotzdem neu einspielen?') + '\n\n' : '') +
+                                    tr('Die App lädt die neueste Node-Software von GitHub (Internet nötig) und überträgt sie zur Node. '
+                                        'Über Bluetooth dauert das einige Minuten. Die Node spielt sie ein und startet ihren Dienst neu – '
+                                        'laufende Dateiübertragungen werden dabei unterbrochen. Die alte Version bleibt als Sicherung.')),
+                                actions: [
+                                  TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('Abbrechen'))),
+                                  FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(tr('Aktualisieren'))),
+                                ],
+                              ),
+                            );
+                            if (ok != true) return;
+                            final err = await app.updateNode();
+                            if (context.mounted) toast(context, err ?? app.nodeUpdStatus, error: err != null);
+                          },
+                    icon: const Icon(Icons.system_update_alt, size: 18),
+                    label: Text(p != null && app.nodeUpdateNewer ? tr('Node auf {0} aktualisieren', [p.version]) : tr('Node aktualisieren')),
+                  ),
+              ]),
+            if (connected && !app.nodeCanUpdate)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(tr('Diese Node ist noch zu alt dafür: einmal das Paket über die Web-Oberfläche einspielen (http://10.42.0.1, „Update“), danach geht es hier.'),
+                    style: TextStyle(fontSize: 12, color: rc.warn)),
+              ),
           ]),
         );
       },

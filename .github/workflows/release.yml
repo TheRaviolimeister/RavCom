@@ -361,6 +361,7 @@ jobs:
           test -s Node/source/opt/lr2021/firmware/LR2021-Modem-A.bin
           test -s Node/source/opt/lr2021/firmware/LR2021-Modem-B.bin
           test -s Node/source/opt/lr2021/webapp/index.html
+          echo "${{ needs.version.outputs.v }}" > Node/source/opt/lr2021/package_version
           cd Node/source
           tar -czf "../../LR2021-Node-update-${{ needs.version.outputs.v }}.tar.gz" \
             --exclude __pycache__ --exclude '*.pyc' \

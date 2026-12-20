@@ -46,7 +46,7 @@ except Exception:  # pragma: no cover
     blelink = None
 import webapp  # noqa: E402
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 CONF_PATH = "/etc/lr2021/node.json"
 STATE_DIR = "/var/lib/lr2021"
 INSTALL_DIR = "/opt/lr2021"
@@ -1378,6 +1378,16 @@ class App:
             time.sleep(300)
 
     # ---- Update der Node-Software
+    def sw_info(self):
+        """Softwarestand für die App: Dienstversion und Version des eingespielten Pakets (Release)."""
+        pkg = ""
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "package_version")) as f:
+                pkg = f.read().strip()
+        except OSError:
+            pass
+        return {"lr2021d": VERSION, "package": pkg}
+
     def apply_update(self, data):
         out = install_update(data)
         self.last_action = "Update eingespielt"

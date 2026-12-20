@@ -1287,4 +1287,186 @@ const Map<String, String> enTexts = {
   'schnell': 'fast',
   'sehr schnell': 'very fast',
   'Reichweite': 'range',
+  'Frequenz passt: Rest-Abweichung nur {0} kHz aus {1} Paketen.': 'Frequency is fine: remaining offset only {0} kHz from {1} packets.',
+  'Messen geht nur im Meshtastic-Betrieb – gemessen wird an Paketen anderer Meshtastic-Knoten.': 'Measuring only works in Meshtastic mode – it uses packets from other Meshtastic nodes.',
+  'Messung abgebrochen.': 'Measurement cancelled.',
+  'Messung läuft schon.': 'Measurement already running.',
+  'Modul nicht verbunden.': 'Module not connected.',
+  'Nur {0} passende Pakete gehört – zu wenig. Später noch einmal messen (braucht Meshtastic-Knoten in Reichweite).': 'Only {0} suitable packets heard – not enough. Measure again later (needs Meshtastic nodes in range).',
+  ' · antippen zum Herunterladen': ' · tap to download',
+  'Bild wird vorbereitet …': 'Preparing picture …',
+  'Datei lässt sich nicht öffnen: {0}': 'Cannot open the file: {0}',
+  'Herunterladen': 'Download',
+  'Öffnen': 'Open',
+  'Betriebsart, Sendeleistung und Werkzeuge': 'Mode, transmit power and tools',
+  'LNA': 'LNA',
+  'Nicht verbunden – verbinden auf der Seite „Funk“.': 'Not connected – connect on the “Radio” page.',
+  '{0} dBm Sendeleistung · Rauschen {1} dBm · letztes Paket {2}': '{0} dBm transmit power · noise {1} dBm · last packet {2}',
+  'Jetzt messen': 'Measure now',
+  'Messe … {0} Pakete (abbrechen)': 'Measuring … {0} packets (cancel)',
+  '„Jetzt messen“ fragt die Nachbarn nach ihrer Visitenkarte und misst bis zu 90 s lang an den Antworten (Modul muss auf Meshtastic stehen).': '“Measure now” asks the neighbours for their node info and measures their replies for up to 90 s (module must be in Meshtastic mode).',
+  'kein Node-Paket in Version {0}':
+      'no node package in version {0}',
+  'Neue Node-Software {0} verfügbar – Einstellungen → Updates':
+      'New node software {0} available – Settings → Updates',
+  'Node-Software {0} ist verfügbar.':
+      'Node software {0} is available.',
+  'Die Node ist aktuell ({0}).':
+      'The node is up to date ({0}).',
+  'Die Node kann so noch nicht aktualisiert werden (Node-Software 1.12 oder neuer nötig – einmal über die Web-Oberfläche einspielen).':
+      'The node cannot be updated this way yet (node software 1.12 or later needed – install it once through the web interface).',
+  'lade Node-Software {0} …':
+      'downloading node software {0} …',
+  'Keine Verbindung zur Node.':
+      'No connection to the node.',
+  'übertrage zur Node: {0} von {1} KB · noch ca. {2}':
+      'sending to the node: {0} of {1} KB · about {2} left',
+  'Node spielt das Update ein …':
+      'The node is installing the update …',
+  'Node-Software {0} eingespielt. Die Node startet ihren Dienst neu, die App verbindet sich gleich wieder.':
+      'Node software {0} installed. The node restarts its service, the app reconnects in a moment.',
+  'Node-Update fehlgeschlagen: {0}':
+      'Node update failed: {0}',
+  'Datei nicht von der Node zu holen: {0}':
+      'Could not get the file from the node: {0}',
+  'Node sendet mit {0}':
+      'Node sending with {0}',
+  'Node sendet mit {0} · noch ca. {1}':
+      'Node sending with {0} · about {1} left',
+  '{0} · noch ca. {1}':
+      '{0} · about {1} left',
+  'Bitte nur eine Datei auf einmal hineinziehen – die erste wird gesendet.':
+      'Please drop one file at a time – the first one is sent.',
+  'Datei lässt sich nicht lesen: {0}':
+      'Cannot read the file: {0}',
+  'Loslassen, um die Datei über LR-Funk zu senden':
+      'Drop to send the file over LR radio',
+  'wird von der Node geholt …':
+      'loading from the node …',
+  'Von der Node laden':
+      'Load from the node',
+  'Achtung: Diese Werte weichen vom Standard ab (433,650 MHz · 125 kHz · SF9). Andere Stationen hören dich nur, wenn sie genau dieselben Werte eingestellt haben.':
+      'Note: these values differ from the default (433.650 MHz · 125 kHz · SF9). Other stations only hear you if they use exactly the same values.',
+  'Bilder schneller senden: Datei-Tempo (stellt die Empfänger nur für die Übertragung um)':
+      'Send pictures faster: file speed (switches the receivers only for the transfer)',
+  'Eigene Werte (Spreizfaktor und Bandbreite wählen)':
+      'Custom values (choose spreading factor and bandwidth)',
+  'Spreizfaktor für Dateien':
+      'Spreading factor for files',
+  'Bandbreite für Dateien':
+      'Bandwidth for files',
+  'Ein Dateiteil braucht {0} ms statt {1} ms – etwa {2}× schneller.':
+      'One file part takes {0} ms instead of {1} ms – about {2}× faster.',
+  'Diese Werte sind nicht deutlich schneller als der normale Kanal (oder dort nicht erlaubt) – Dateien gehen dann mit den normalen Werten.':
+      'These values are not clearly faster than the normal channel (or not allowed there) – files then go out with the normal values.',
+  'Die Empfänger stellen sich für die Übertragung von selbst auf die angekündigten Werte um und danach wieder zurück – ihr eigener Kanal bleibt, wie er ist.':
+      'The receivers switch to the announced values for the transfer by themselves and back afterwards – their own channel stays as it is.',
+  'Erste Schritte und alle Funktionen':
+      'First steps and all features',
+  'Updates (App und Node)':
+      'Updates (app and node)',
+  'Alle Funktionen':
+      'All features',
+  'Antippen zum Aufklappen. Die blauen Links springen zur passenden Einstellung.':
+      'Tap to expand. The blue links jump to the matching setting.',
+  'Funk-Seite':
+      'Radio page',
+  'Die Funk-Seite zeigt nur das Verbinden und je Modul eine kurze Statuszeile. Betriebsart, Kanalwerte, Live-Pegel, Modem-Infos und Werkzeuge findest du unter Einstellungen → Funk und Sendeleistung.':
+      'The Radio page only shows connecting and a short status line per module. Mode, channel values, live level, modem details and tools are under Settings → Radio and TX power.',
+  'Die Quarze der Funkmodule weichen etwas ab (bei RavCom etwa +30 kHz auf 868 MHz). Die App misst die Abweichung an empfangenen Paketen und gleicht sie aus, wenn „Automatisch nachführen“ an ist. Mit „Jetzt messen“ fragt die App die Nachbarn nach ihrer Visitenkarte und misst sofort (bis 90 s, Modul im Meshtastic-Betrieb).':
+      'The crystals of the radio modules are slightly off (about +30 kHz at 868 MHz on RavCom). The app measures the offset on received packets and corrects it when “Adjust automatically” is on. With “Measure now” the app asks the neighbours for their node info and measures right away (up to 90 s, module in Meshtastic mode).',
+  'Bilder, Dateien und Sprachnachrichten':
+      'Pictures, files and voice messages',
+  'Im LR-Funk-Chat über die Büroklammer: Foto, Galerie, Sprachnachricht oder Datei (bis 1 MB). Am PC und in der Web-App kannst du eine Datei auch einfach ins Chatfenster ziehen. Bilder lassen sich vorher verkleinern. Die Empfänger melden fehlende Teile, die werden nachgesendet, bis alles da ist. Antippen öffnet bzw. lädt die Datei herunter.':
+      'In the LR radio chat with the paper clip: photo, gallery, voice message or file (up to 1 MB). On the PC and in the web app you can also just drag a file into the chat window. Pictures can be made smaller first. Receivers report missing parts, which are sent again until everything has arrived. Tap to open or download the file.',
+  'Datei-Einstellungen':
+      'File settings',
+  'Datei-Tempo':
+      'File speed',
+  'Bilder können schneller übertragen werden: Die Datei wird auf dem normalen Kanal angekündigt, dann stellen Sender und Empfänger kurz auf schnellere Werte um und danach von selbst wieder zurück – der eingestellte Kanal der Empfänger bleibt, wie er ist. „Automatisch“ wählt nach dem Signal der zuletzt gehörten Stationen, „Eigene Werte“ lässt dich Spreizfaktor und Bandbreite selbst wählen. Im Chat siehst du, mit welchen Werten gesendet wird und wie lange es noch dauert. Wer die schnellen Werte nicht empfängt, bekommt die Datei mit den normalen.':
+      'Pictures can be sent faster: the file is announced on the normal channel, then sender and receivers briefly switch to faster values and back by themselves afterwards – the receivers\' channel stays as it is. “Automatic” chooses by the signal of the stations heard recently, “Custom values” lets you pick spreading factor and bandwidth yourself. The chat shows which values are used and how long it will take. Stations that do not receive the fast values get the file with the normal ones.',
+  'Datei-Tempo einstellen':
+      'Set file speed',
+  'LR-Kanal nicht von Hand verstellen':
+      'Do not change the LR channel by hand',
+  'Alle LR-Funk-Stationen müssen dieselbe Frequenz, Bandbreite und denselben Spreizfaktor haben (Standard 433,650 MHz · 125 kHz · SF9), sonst hören sie sich nicht. Für schnellere Bilder nicht den Kanal ändern, sondern das Datei-Tempo benutzen.':
+      'All LR radio stations need the same frequency, bandwidth and spreading factor (default 433.650 MHz · 125 kHz · SF9), otherwise they do not hear each other. For faster pictures use the file speed instead of changing the channel.',
+  'Dateien über 2,4 GHz':
+      'Files over 2.4 GHz',
+  'Mit 2,4-GHz-Antennen gehen Dateien etwa zehnmal schneller auf 2425 MHz, bei kürzerer Reichweite. Die Empfänger müssen es auch eingeschaltet haben.':
+      'With 2.4 GHz antennas files go about ten times faster on 2425 MHz, with shorter range. The receivers must have it switched on too.',
+  'Postfach der Node':
+      'Node mailbox',
+  'Die Node empfängt und speichert auch, wenn keine App verbunden ist, beantwortet LR-Nachrichten und sendet Dateiaufträge weiter. Beim Verbinden holt die App alles nach. Eigene Nachrichten liegen ebenfalls auf der Node, so sieht jedes Gerät den ganzen Verlauf.':
+      'The node receives and stores even when no app is connected, answers LR messages and keeps sending file jobs. When you connect, the app catches up. Your own messages are stored on the node as well, so every device sees the whole history.',
+  'Aufbewahrung':
+      'Retention',
+  'Meshtastic auf der Node':
+      'Meshtastic on the node',
+  'Die Node arbeitet im Meshtastic-Netz auch ohne App: weiterleiten, Visitenkarte, Position, Direktnachrichten mit PKI. Optional können die offizielle Meshtastic-App oder das Meshtastic-Programm am PC über TCP 4403 mit der Node sprechen.':
+      'The node takes part in the Meshtastic network without the app: relaying, node info, position, direct messages with PKI. Optionally the official Meshtastic app or the Meshtastic program on a PC can talk to the node over TCP 4403.',
+  'Leitet Meshtastic-Nachrichten zwischen dem 868- und dem 433-MHz-Netz weiter (Standard aus, nicht im Amateurfunkbetrieb).':
+      'Relays Meshtastic messages between the 868 and the 433 MHz network (off by default, not in amateur radio mode).',
+  'Web-App':
+      'Web app',
+  'Die App läuft auch im Browser, direkt von der Node (http://10.42.0.1/app/). Erst unter Verbindung einschalten. Bilder werden im Browser nur bis zum Neuladen gehalten; danach holt die Web-App sie wieder von der Node, oder du tippst „Von der Node laden“.':
+      'The app also runs in the browser, straight from the node (http://10.42.0.1/app/). Switch it on under Connection first. The browser keeps pictures only until the page is reloaded; then the web app fetches them from the node again, or you tap “Load from the node”.',
+  'Updates für App und Node':
+      'Updates for app and node',
+  'Die App sucht beim Start nach neuen Versionen. Die Node-Software lässt sich direkt aus der App aktualisieren: Die App lädt das Paket von GitHub und überträgt es über die bestehende Verbindung (WLAN, Kabel oder Bluetooth) zur Node. Die alte Version bleibt als Sicherung. Die ESP32-Funkmodems aktualisiert die Node danach selbst.':
+      'The app looks for new versions at start. The node software can be updated right from the app: the app downloads the package from GitHub and sends it to the node over the existing connection (WLAN, cable or Bluetooth). The old version is kept as a backup. The node then updates the ESP32 radio modems by itself.',
+  'Updates':
+      'Updates',
+  'Bluetooth und iPhone':
+      'Bluetooth and iPhone',
+  'Android verbindet sich per Bluetooth (klassisch oder BLE), das iPhone per Bluetooth LE oder WLAN. Neue Kopplungen lassen sich in der Sicherheit sperren.':
+      'Android connects over Bluetooth (classic or BLE), the iPhone over Bluetooth LE or WLAN. New pairings can be blocked under Security.',
+  'Bake, Nachrichten, Digipeater und iGate auf 433,775 MHz über Modul B (Amateurfunk, Rufzeichen nötig).':
+      'Beacon, messages, digipeater and iGate on 433.775 MHz with module B (amateur radio, callsign needed).',
+  'Frequenzsuche':
+      'Frequency scan',
+  'Die Node misst eine Weile, welche Frequenzen im 70-cm-Band belegt sind, und schlägt einen ruhigen Kanal vor.':
+      'The node measures for a while which frequencies in the 70 cm band are busy and suggests a quiet channel.',
+  'Empfangs-Automatik':
+      'Automatic receive tuning',
+  'Die Funkmodems schalten den Vorverstärker (Trägerplatine) und den Empfangs-Boost des Funkchips selbst nach dem Störpegel am Standort. Rauschen und Zustand siehst du bei den Modem-Infos.':
+      'The radio modems switch the preamplifier (carrier board) and the receive boost of the radio chip by themselves, depending on the noise at your location. Noise and state are shown in the modem details.',
+  'Karte, Radar und Ziel-Navigation':
+      'Map, radar and navigation',
+  'Knoten und Wegpunkte auf der Karte (auch offline) und im Radar, beide drehen mit dem Kompass. Bei einem Knoten oder Wegpunkt „Hinführen“ zeigt ein großer Pfeil die Richtung. Die Abdeckungskarte zeichnet auf, wo du welche Node empfangen hast.':
+      'Nodes and waypoints on the map (also offline) and on the radar, both turn with the compass. “Guide me” on a node or waypoint shows a big arrow pointing the way. The coverage map records where you received which node.',
+  'Im Chat sendet der Notruf-Knopf deine Position mit MGRS-Koordinaten an alle.':
+      'In the chat the emergency button sends your position with MGRS coordinates to everyone.',
+  'Display, Sensoren und Uhr (I²C)':
+      'Display, sensors and clock (I²C)',
+  'Geräte an den I²C-Buchsen werden gesucht und erkannt. Das Display zeigt Status, Nachrichten oder Messwerte, Sensoren können ins Mesh gesendet werden.':
+      'Devices on the I²C sockets are searched for and recognised. The display shows status, messages or readings, sensor values can be sent into the mesh.',
+  'Deutsch oder Englisch – gilt für die App und alles, was die Node anzeigt oder meldet.':
+      'German or English – applies to the app and everything the node shows or reports.',
+  'Darstellung':
+      'Appearance',
+  'Node-Software':
+      'Node software',
+  'Keine Node verbunden. Verbinde die App mit der Node (WLAN, Kabel oder Bluetooth), dann kannst du sie hier aktualisieren.':
+      'No node connected. Connect the app to the node (WLAN, cable or Bluetooth), then you can update it here.',
+  'älter als 1.12':
+      'older than 1.12',
+  'unbekannt':
+      'unknown',
+  'In der Web-App geht das nicht (kein Internet im Node-WLAN). Nimm die App auf Handy oder PC, oder die Web-Oberfläche der Node.':
+      'Not possible in the web app (no internet in the node WLAN). Use the app on a phone or PC, or the node\'s web interface.',
+  'Node aktualisieren?':
+      'Update the node?',
+  'Die Node hat diese Version schon. Trotzdem neu einspielen?':
+      'The node already has this version. Install it again anyway?',
+  'Die App lädt die neueste Node-Software von GitHub (Internet nötig) und überträgt sie zur Node. Über Bluetooth dauert das einige Minuten. Die Node spielt sie ein und startet ihren Dienst neu – laufende Dateiübertragungen werden dabei unterbrochen. Die alte Version bleibt als Sicherung.':
+      'The app downloads the newest node software from GitHub (internet needed) and sends it to the node. Over Bluetooth this takes a few minutes. The node installs it and restarts its service – running file transfers are interrupted. The old version is kept as a backup.',
+  'Aktualisieren':
+      'Update',
+  'Node auf {0} aktualisieren':
+      'Update node to {0}',
+  'Node aktualisieren':
+      'Update node',
+  'Diese Node ist noch zu alt dafür: einmal das Paket über die Web-Oberfläche einspielen (http://10.42.0.1, „Update“), danach geht es hier.':
+      'This node is too old for that: install the package once through the web interface (http://10.42.0.1, “Update”), after that it works here.',
 };

@@ -15,6 +15,7 @@ Das Protokoll der LR-Funk-Pakete entspricht App/source/lib/mesh/lr_radio.dart un
 Nur Python-Standardbibliothek.
 """
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -175,6 +176,15 @@ def ack_build(xfer, done, missing):
     m = list(missing)[:MAX_MISSING]
     return struct.pack("<IBB", xfer, 1 if done else 0, len(m)) + b"".join(struct.pack("<H", i) for i in m) + \
         struct.pack("<H", min(len(missing), 0xFFFF))
+
+
+def chan_label(cfg):
+    """Kurzname der Funkwerte für die Anzeige, z. B. „SF7 · 250 kHz“."""
+    try:
+        khz = cfg["bw_hz"] / 1000 if "bw_hz" in cfg else cfg["bw_khz"]   # Auftrag: bw_hz, Modem-config(): bw_khz
+        return "SF%d · %s kHz" % (cfg["sf"], ("%g" % khz).replace(".", ","))
+    except (KeyError, TypeError):
+        return ""
 
 
 def offer_parse(body):
@@ -419,6 +429,8 @@ class Job:
         self.resume = False
         self.last_ack = 0.0
         self.result = None
+        self.chan = ""                  # Funkwerte, mit denen gerade gesendet wird (Anzeige in der App)
+        self.eta = None                 # geschätzte Restzeit der ersten Runde in s
 
     def public(self):
         d = {"id": self.id, "kind": self.kind, "role": self.role, "state": self.state, "info": self.info,
@@ -426,7 +438,7 @@ class Job:
         if self.kind == "file":
             d.update(xfer=self.params.get("xfer"), name=self.params.get("name"), size=len(self.data),
                      parts=len(self.chunks), acked_by=list(self.acked_by),
-                     missing_by=dict(self.missing_by), round=self.round)
+                     missing_by=dict(self.missing_by), round=self.round, chan=self.chan, eta=self.eta)
         if self.kind == "scan":
             d.update(params={k: self.params.get(k) for k in ("from_mhz", "to_mhz", "bw_khz", "minutes")})
         return d
@@ -630,7 +642,7 @@ class Mailbox:
             self.own_lines += 1
             if self.own_lines > OWN_KEEP + 1000:
                 self.own_lines = self._keep_lines(self.own_path, lambda it: True, OWN_KEEP)
-        return item["id"]
+        return item["id"], fname
 
     def file_get(self, name):
         name = os.path.basename(str(name))
@@ -639,6 +651,67 @@ class Mailbox:
             raise ValueError("Datei nicht (mehr) auf der Node")
         with open(path, "rb") as f:
             return {"name": name, "data": base64.b64encode(f.read()).decode()}
+
+    def file_find(self, xfer=None, name=None, size=None):
+        """Empfangene Datei suchen (für Geräte, die sie nicht selbst gespeichert haben, z. B. die Web-App nach dem
+        Neuladen): nach Übertragungsnummer, sonst nach Name und Größe; die neueste passende."""
+        hit = None
+        try:
+            with open(os.path.join(self.dir, "files.jsonl")) as f:
+                for line in f:
+                    try:
+                        it = json.loads(line)
+                    except ValueError:
+                        continue
+                    if xfer is not None and it.get("xfer") == xfer:
+                        hit = it
+                    elif it.get("xfer") is None and name and it.get("name") == name and \
+                            (size is None or it.get("size") == size):
+                        hit = it
+        except OSError:
+            pass
+        if not hit:
+            raise ValueError("Datei nicht (mehr) auf der Node")
+        return self.file_get(hit["file"])
+
+    def _update_op(self, op, req):
+        """Node-Update von der App: Paket stückweise hochladen, Prüfsumme vergleichen, dann einspielen (wie die
+        Web-Oberfläche). Der Dienst startet danach neu."""
+        part = os.path.join(os.path.dirname(self.dir.rstrip("/")) or self.dir, "app-update.part")
+        if op == "update_begin":
+            size = int(req.get("size", 0))
+            if not 0 < size <= 64 * 1024 * 1024:
+                raise ValueError("Paketgröße ungültig")
+            self._upd = {"size": size, "sha": str(req.get("sha256", "")).lower(), "got": 0}
+            open(part, "wb").close()
+            return {"ok": True}
+        u = getattr(self, "_upd", None)
+        if not u:
+            raise ValueError("Kein Update begonnen")
+        if op == "update_chunk":
+            off = int(req.get("off", -1))
+            if off != u["got"]:
+                return {"ok": False, "got": u["got"]}      # App setzt an dieser Stelle fort
+            raw = base64.b64decode(req.get("data", ""))
+            if u["got"] + len(raw) > u["size"]:
+                raise ValueError("Paket größer als angekündigt")
+            with open(part, "ab") as f:
+                f.write(raw)
+            u["got"] += len(raw)
+            return {"ok": True, "got": u["got"]}
+        # update_end
+        self._upd = None
+        with open(part, "rb") as f:
+            data = f.read()
+        try:
+            os.remove(part)
+        except OSError:
+            pass
+        if len(data) != u["size"]:
+            raise ValueError("Paket unvollständig (%d von %d Byte)" % (len(data), u["size"]))
+        if u["sha"] and hashlib.sha256(data).hexdigest() != u["sha"]:
+            raise ValueError("Prüfsumme des Pakets stimmt nicht")
+        return self.node.apply_update(data)
 
     def _keep_lines(self, path, keep, last=None):
         """Datei zeilenweise filtern (und auf die letzten `last` Zeilen kürzen). Gibt die Zeilenzahl zurück."""
@@ -942,7 +1015,7 @@ class Mailbox:
             with open(path, "wb") as f:
                 f.write(data)
             with open(os.path.join(self.dir, "files.jsonl"), "a") as f:
-                f.write(json.dumps({"t": time.time(), "from": x["key"], "who": x["who"], "name": x["name"],
+                f.write(json.dumps({"t": time.time(), "from": x["key"], "who": x["who"], "xfer": x["xfer"], "name": x["name"],
                                     "mime": x["mime"], "size": len(data), "file": fn}) + "\n")
         except OSError as e:
             log.warning("Datei speichern: %s", e)
@@ -1173,6 +1246,8 @@ class Mailbox:
                         self._drain(role, block=0.2)
                 elif not job.cancelled:
                     order = send_order(n) if job.params.get("twice", True) else list(range(n))
+                    if cfg0:
+                        job.chan = chan_label(cfg0)
                     self._set(job, "sendet", "sende %d Teile" % n)
                     self._send_chunks(job, order)
             job.resume = False
@@ -1213,6 +1288,7 @@ class Mailbox:
         log.info("Auftrag %s: schneller Kanal SF%d, %d kHz, %s dBm", job.id, fast["sf"], fast["bw_hz"] // 1000,
                  fast["power"])
         try:
+            job.chan = chan_label(fast)
             self._set(job, "sendet", "sende %d Teile schnell" % n)
             self._send_chunks(job, list(range(n)), fast=True)
             self._ack_loop(job, fast=True)
@@ -1226,6 +1302,8 @@ class Mailbox:
             job.policy = ResendPolicy()         # Nachzügler auf dem normalen Kanal: Nachsenden neu zählen
             return True
         log.info("Auftrag %s: keine Antwort auf dem schnellen Kanal – sende mit den normalen Werten", job.id)
+        job.chan = chan_label(cfg0)
+        job.eta = None
         with self.lock:
             job.sent.clear()
             job.pending.clear()
@@ -1253,6 +1331,7 @@ class Mailbox:
 
     def _send_chunks(self, job, idxs, fast=False):
         role = job.role
+        t0 = mono()
         for k, i in enumerate(idxs):
             if job.cancelled:
                 return
@@ -1262,6 +1341,9 @@ class Mailbox:
             job.sent.add(i)
             if job.round == 0:
                 job.progress = len(job.sent) / len(job.chunks)
+                done = k + 1
+                if done >= 2 and len(idxs) > 2:
+                    job.eta = round((len(idxs) - done) * (mono() - t0) / done)
             self._push_job(job, force=False)
             time.sleep(0.01 if fast else 0.15)
 
@@ -1560,8 +1642,9 @@ class Mailbox:
         if op == "time":
             return {"t": time.time(), "source": CLOCK.source}
         if op == "hello":
-            return {"version": 1, "caps": ["sync", "lrfile", "lrfast", "scan", "own", "keep", "app", "security", "mesh", "i2c", "lang"], "head": self.last_id,
-                    "own_head": self.own_last, "node": self.node_id,
+            return {"version": 1, "caps": ["sync", "lrfile", "lrfast", "scan", "own", "keep", "app", "security", "mesh", "i2c", "lang", "filefind"] +
+                    (["update"] if self.node else []), "head": self.last_id,
+                    "own_head": self.own_last, "node": self.node_id, "sw": self.node.sw_info() if self.node else None,
                     "settings": self.settings, "jobs": [nodelang.tr_fields(j.public()) for j in self.jobs],
                     "scan": self.scan_result, "status": self.status(),
                     "security": self.node.security() if self.node else None}
@@ -1581,11 +1664,18 @@ class Mailbox:
                 return {"ok": False}
             return self.node.set_bt_pairable(req.get("on", True))
         if op == "own":
-            return {"id": self.add_own(req.get("msg"), req.get("data"))}
+            oid, fname = self.add_own(req.get("msg"), req.get("data"))
+            return {"id": oid, "fname": fname}
         if op == "own_sync":
             return self.sync(int(req.get("since", 0)), int(req.get("limit", 100)), self.own_path, self.own_last)
         if op == "file_get":
             return self.file_get(req.get("name"))
+        if op in ("update_begin", "update_chunk", "update_end"):
+            if not self.node:
+                raise ValueError("Update über das Postfach geht hier nicht")
+            return self._update_op(op, req)
+        if op == "file_find":
+            return self.file_find(req.get("xfer"), req.get("name"), req.get("size"))
         if op == "sync":
             return self.sync(int(req.get("since", 0)), int(req.get("limit", 150)))
         if op == "send_file":

@@ -78,7 +78,9 @@ class Settings {
   bool lrAutoAck = true;
   bool lrFileTwice = true; // Dateiteile zweimal senden (zeitversetzt)
   bool lrFile24 = false; // Dateien über den 2,4-GHz-Kanal (Antennen nötig, Gegenstelle muss es auch eingeschaltet haben)
-  int lrFileTempo = 0; // Datei-Tempo auf 70 cm: 0 automatisch, 1 Reichweite, 2 schnell, 3 sehr schnell (FileTempo)
+  int lrFileTempo = 0; // Datei-Tempo auf 70 cm: 0 automatisch, 1 Reichweite, 2 schnell, 3 sehr schnell, 4 eigene Werte
+  int lrTempoSf = 6; // eigene Werte für Dateien: Spreizfaktor
+  int lrTempoBw = 250000; // eigene Werte für Dateien: Bandbreite
   bool lrFileLoud = true; // Dateien mehrmals ankündigen und mit der höchsten erlaubten Leistung senden
   bool lrFileClear = true; // vor jedem Dateiteil warten, bis der Kanal frei ist (auch bei Fremdsendern)
   int lrBeaconMin = 0;
@@ -158,6 +160,8 @@ class Settings {
         'lrFile2': lrFileTwice,
         'lrFile24': lrFile24,
         'lrTempo': lrFileTempo,
+        'lrTempoSf': lrTempoSf,
+        'lrTempoBw': lrTempoBw,
         'lrFileLoud': lrFileLoud,
         'lrFileClear': lrFileClear,
         'lrBeacon': lrBeaconMin,
@@ -254,7 +258,10 @@ class Settings {
     lrBeaconMin = j['lrBeacon'] as int? ?? 0;
     lrFileTwice = j['lrFile2'] as bool? ?? true;
     lrFile24 = j['lrFile24'] as bool? ?? false;
-    lrFileTempo = ((j['lrTempo'] as num?)?.toInt() ?? 0).clamp(0, 3);
+    lrFileTempo = ((j['lrTempo'] as num?)?.toInt() ?? 0).clamp(0, 4);
+    lrTempoSf = ((j['lrTempoSf'] as num?)?.toInt() ?? 6).clamp(5, 12);
+    lrTempoBw = (j['lrTempoBw'] as num?)?.toInt() ?? 250000;
+    if (!const [125000, 250000, 500000].contains(lrTempoBw)) lrTempoBw = 250000;
     lrFileLoud = j['lrFileLoud'] as bool? ?? true;
     lrFileClear = j['lrFileClear'] as bool? ?? true;
     theme = j['theme'] as int? ?? 2;

@@ -194,7 +194,10 @@ class FileAnnounce {
 /// gleiche Frequenz), dann senden und empfangen alle Beteiligten mit diesen Werten und kehren danach zurück.
 /// Antwortet dort niemand, geht die Datei wie bisher mit den normalen Werten raus.
 class FileTempo {
-  static const auto = 0, reach = 1, fast = 2, faster = 3;
+  static const auto = 0, reach = 1, fast = 2, faster = 3, custom = 4;
+
+  /// Bandbreiten, die für eigene Werte wählbar sind (70 cm).
+  static const customBws = [125000, 250000, 500000];
 
   /// (Bandbreite Hz, SF) je Stufe; Stufe 1 = normale Werte.
   static const profiles = <int, (int, int)>{fast: (250000, 7), faster: (500000, 6)};

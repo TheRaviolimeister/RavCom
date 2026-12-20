@@ -60,6 +60,36 @@ if win.exists():
     win.write_text(s, encoding="utf-8")
     print("Windows-Fenstertitel gesetzt")
 
+# Programmdatei „RavCom.exe“ / „RavCom“ statt lr2021_app (Windows-Suche, Taskleiste, Dateiname)
+for cm in (root / "windows/CMakeLists.txt", root / "linux/CMakeLists.txt"):
+    if cm.exists():
+        s = cm.read_text(encoding="utf-8")
+        s = re.sub(r'set\(BINARY_NAME "[^"]*"\)', 'set(BINARY_NAME "%s")' % name, s)
+        cm.write_text(s, encoding="utf-8")
+        print("Programmname gesetzt:", cm.parent.name)
+rc = root / "windows/runner/Runner.rc"
+if rc.exists():
+    s = rc.read_text(encoding="utf-8")
+    for k, v in (("FileDescription", name), ("InternalName", name), ("OriginalFilename", name + ".exe"),
+                 ("ProductName", name), ("CompanyName", "Raviolimeister"),
+                 ("LegalCopyright", "RavCom by Raviolimeister (RAV1805)")):
+        s = re.sub(r'(VALUE "%s", )"[^"]*"' % k, r'\g<1>"%s"' % v, s)
+    rc.write_text(s, encoding="utf-8")
+    print("Windows-Programminfo gesetzt")
+web = root / "web"
+if (web / "index.html").exists():
+    s = (web / "index.html").read_text(encoding="utf-8")
+    s = re.sub(r"<title>[^<]*</title>", "<title>%s</title>" % name, s)
+    s = re.sub(r'(apple-mobile-web-app-title" content=")[^"]*', r"\g<1>%s" % name, s)
+    (web / "index.html").write_text(s, encoding="utf-8")
+    m = web / "manifest.json"
+    if m.exists():
+        s = m.read_text(encoding="utf-8")
+        s = re.sub(r'("(?:short_)?name": )"[^"]*"', r'\g<1>"%s"' % name, s)
+        s = re.sub(r'("description": )"[^"]*"', r'\g<1>"RavCom mesh node"', s)
+        m.write_text(s, encoding="utf-8")
+    print("Web-Titel gesetzt")
+
 lin = root / "linux/runner/my_application.cc"
 if not lin.exists():
     lin = root / "linux/my_application.cc"
@@ -119,6 +149,12 @@ for d in ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"]:
 ico = root / "windows/runner/resources/app_icon.ico"
 if ico.parent.exists():
     shutil.copyfile(icons / "app_icon.ico", ico)
+web = root / "web"
+if web.exists():
+    shutil.copyfile(icons / "web_favicon.png", web / "favicon.png")
+    (web / "icons").mkdir(exist_ok=True)
+    for n in ["Icon-192", "Icon-512", "Icon-maskable-192", "Icon-maskable-512"]:
+        shutil.copyfile(icons / f"web_{n}.png", web / "icons" / f"{n}.png")
 print("App-Symbol gesetzt")
 # iOS-App-Symbol: alle Größen aus icon_1024.png (sips gibt es auf macOS)
 appicon = root / "ios/Runner/Assets.xcassets/AppIcon.appiconset"

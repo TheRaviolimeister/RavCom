@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
+import 'core/exe_name.dart';
 import 'state/app.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await migrateExeName();
   await app.init();
   runApp(const Lr2021App());
 }

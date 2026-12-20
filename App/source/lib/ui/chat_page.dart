@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -9,7 +8,6 @@ import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
-import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
@@ -21,6 +19,8 @@ import '../state/app_state.dart';
 import '../state/models.dart';
 import 'theme.dart';
 import 'widgets.dart';
+import '../core/filestore.dart';
+import 'package:desktop_drop/desktop_drop.dart';
 import '../core/plat.dart';
 import '../core/voice.dart';
 
@@ -139,6 +139,7 @@ class _Thread extends StatefulWidget {
 
 class _ThreadState extends State<_Thread> {
   final _ctrl = TextEditingController();
+  bool _dragging = false; // Datei wird gerade über das Chatfenster gezogen
   final _focus = FocusNode();
 
   @override
@@ -209,11 +210,7 @@ class _ThreadState extends State<_Thread> {
         case 'audio':
           final path = await showDialog<String>(context: context, barrierDismissible: false, builder: (_) => const _RecordDialog());
           if (path == null) return;
-          final f = File(path);
-          var data = await f.readAsBytes();
-          try {
-            await f.delete();
-          } catch (_) {}
+          var data = await readRecording(path);
           var ext = 'm4a';
           if (path.endsWith('.wav')) {
             // Codec2: 1600 bit/s statt AAC 24 kbit/s – passt viel besser über LoRa
@@ -299,7 +296,7 @@ class _ThreadState extends State<_Thread> {
     if (res == null || res.files.isEmpty || !mounted) return;
     final f = res.files.first;
     Uint8List? data = f.bytes;
-    if (data == null && f.path != null) data = await File(f.path!).readAsBytes();
+    if (data == null && !Plat.web && f.path != null) data = await fsReadPath(f.path!);
     if (data == null) return;
     await _sendData(data, f.name);
   }
@@ -314,8 +311,34 @@ class _ThreadState extends State<_Thread> {
     if (mime.startsWith('image/') && mime != 'image/gif') {
       final dot = name.lastIndexOf('.');
       final jpgName = '${dot > 0 ? name.substring(0, dot) : name}.jpg';
-      for (final (label, side, q) in imageSizes) {
-        final small = await compute(shrinkImage, (original, side, q));
+      // große Fotos brauchen (besonders im Browser) ein paar Sekunden – solange einen Hinweis zeigen
+      final nav = Navigator.of(context);
+      var shown = false;
+      final wait = Timer(const Duration(milliseconds: 300), () {
+        shown = true;
+        showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (ctx) => AlertDialog(
+            content: Row(children: [
+              const SizedBox(width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 3)),
+              const SizedBox(width: 16),
+              Expanded(child: Text(tr('Bild wird vorbereitet …'))),
+            ]),
+          ),
+        );
+      });
+      List<Uint8List?> smalls;
+      try {
+        smalls = await compute(shrinkImages, (original, imageSizes));
+      } finally {
+        wait.cancel();
+        if (shown) nav.pop();
+      }
+      if (!mounted) return;
+      for (var i = 0; i < imageSizes.length; i++) {
+        final (label, _, _) = imageSizes[i];
+        final small = smalls[i];
         if (small == null) continue;
         if (small.length >= original.length && original.length <= limit) {
           options.add((label, original, name, mime));
@@ -389,12 +412,7 @@ class _ThreadState extends State<_Thread> {
     mime = o.$4;
     String? local;
     try {
-      final dir = await getApplicationDocumentsDirectory();
-      final d = Directory('${dir.path}${Plat.sep}LR2021${Plat.sep}sent');
-      await d.create(recursive: true);
-      final file = File('${d.path}${Plat.sep}${DateTime.now().millisecondsSinceEpoch}_$name');
-      await file.writeAsBytes(data);
-      local = file.path;
+      local = await fsSave('sent', '${DateTime.now().millisecondsSinceEpoch}_$name', data, unique: false);
     } catch (_) {}
     final err = app.sendFile(data, name, mime, localPath: local);
     if (err != null && mounted) toast(context, err, error: true);
@@ -431,7 +449,8 @@ class _ThreadState extends State<_Thread> {
     final isLr = widget.chat == 'lr';
     final ready = isLr ? app.lrSlot != null : app.meshtasticSlot != null;
     final col = netColor(context, info?.net ?? Net.mt);
-    return Column(children: [
+    final drop = isLr && (Plat.web || Plat.isWindows || Plat.isLinux || Plat.isMacOS);
+    final page = Column(children: [
       // Kopf
       Padding(
         padding: const EdgeInsets.fromLTRB(8, 8, 16, 8),
@@ -543,6 +562,50 @@ class _ThreadState extends State<_Thread> {
         ),
       _Composer(ctrl: _ctrl, focus: _focus, onSend: _send, maxBytes: isLr ? 180 : 200, accent: col, onAttach: _attach),
     ]);
+    if (!drop) return page;
+    // Desktop und Browser: Datei ins Chatfenster ziehen = wie Büroklammer → Datei
+    return DropTarget(
+      onDragEntered: (_) => setState(() => _dragging = true),
+      onDragExited: (_) => setState(() => _dragging = false),
+      onDragDone: (d) async {
+        setState(() => _dragging = false);
+        if (d.files.isEmpty) return;
+        if (d.files.length > 1) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr('Bitte nur eine Datei auf einmal hineinziehen – die erste wird gesendet.'))));
+        }
+        final f = d.files.first;
+        try {
+          final data = await f.readAsBytes();
+          if (!mounted) return;
+          await _sendData(data, f.name);
+        } catch (e) {
+          if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr('Datei lässt sich nicht lesen: {0}', [e]))));
+        }
+      },
+      child: Stack(children: [
+        page,
+        if (_dragging)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Container(
+                margin: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: col.withValues(alpha: 0.10),
+                  border: Border.all(color: col, width: 2),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                alignment: Alignment.center,
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.file_download_outlined, size: 48, color: col),
+                  const SizedBox(height: 8),
+                  Text(tr('Loslassen, um die Datei über LR-Funk zu senden'),
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: col)),
+                ]),
+              ),
+            ),
+          ),
+      ]),
+    );
   }
 }
 
@@ -728,6 +791,29 @@ const imageSizes = <(String, int, int)>[
   ('Groß', 1280, 75),
 ];
 
+/// Alle Bildgrößen auf einmal: das Foto nur einmal dekodieren, jede kleinere Stufe aus der nächstgrößeren rechnen.
+/// Läuft in einem eigenen Isolate (im Browser im Hauptprogramm). Ergebnis in der Reihenfolge von [imageSizes].
+List<Uint8List?> shrinkImages((Uint8List, List<(String, int, int)>) a) {
+  final (data, sizes) = a;
+  final out = List<Uint8List?>.filled(sizes.length, null);
+  try {
+    final im = img.decodeImage(data);
+    if (im == null) return out;
+    var cur = img.bakeOrientation(im); // Handyfotos: Drehung aus den EXIF-Daten übernehmen
+    final order = List<int>.generate(sizes.length, (i) => i)..sort((x, y) => sizes[y].$2.compareTo(sizes[x].$2));
+    for (final i in order) {
+      final (_, side, q) = sizes[i];
+      if (math.max(cur.width, cur.height) > side) {
+        cur = cur.width >= cur.height
+            ? img.copyResize(cur, width: side, interpolation: img.Interpolation.average)
+            : img.copyResize(cur, height: side, interpolation: img.Interpolation.average);
+      }
+      out[i] = Uint8List.fromList(img.encodeJpg(cur, quality: q));
+    }
+  } catch (_) {}
+  return out;
+}
+
 /// Bild für die Funkübertragung verkleinern (längste Seite, JPEG-Qualität). Läuft in einem eigenen Isolate.
 Uint8List? shrinkImage((Uint8List, int, int) a) {
   final (data, maxSide, quality) = a;
@@ -780,8 +866,9 @@ class _RecordDialogState extends State<_RecordDialog> {
         setState(() => _error = tr('Sprachaufnahme wird auf diesem Gerät nicht unterstützt.'));
         return;
       }
-      final dir = await getTemporaryDirectory();
-      final path = '${dir.path}${Plat.sep}lr2021_rec_${DateTime.now().millisecondsSinceEpoch}.${_c2 ? 'wav' : 'm4a'}';
+      // im Browser legt das Aufnahme-Plugin selbst eine Blob-Adresse an (Pfad wird ignoriert)
+      final dir = Plat.web ? '' : (await getTemporaryDirectory()).path;
+      final path = '$dir${Plat.sep}lr2021_rec_${DateTime.now().millisecondsSinceEpoch}.${_c2 ? 'wav' : 'm4a'}';
       await _rec.start(
           _c2
               ? const RecordConfig(encoder: AudioEncoder.wav, sampleRate: 16000, numChannels: 1, noiseSuppress: true)
@@ -809,7 +896,7 @@ class _RecordDialogState extends State<_RecordDialog> {
     try {
       p = await _rec.stop();
     } catch (_) {}
-    if (mounted) Navigator.pop(context, (p != null && File(p).existsSync()) ? p : _path);
+    if (mounted) Navigator.pop(context, (p != null && (Plat.web || fsPathExists(p))) ? p : _path);
   }
 
   Future<void> _cancel() async {
@@ -869,24 +956,24 @@ class _RecordDialogState extends State<_RecordDialog> {
 }
 
 /// Datei öffnen; Codec2-Sprachnachrichten werden vorher in WAV umgewandelt.
-Future<void> _openAttachment(BuildContext context, String path) async {
+/// [name]: Anzeigename der Datei (beim Herunterladen im Browser der Dateiname).
+Future<void> _openAttachment(BuildContext context, String path, String name) async {
+  if (name.trim().isEmpty) name = path.split(RegExp(r'[\\/]')).last;
   if (path.toLowerCase().endsWith('.c2')) {
     try {
-      final data = await File(path).readAsBytes();
-      final dir = await getTemporaryDirectory();
-      final name = path.split(Plat.sep).last;
-      final wav = File('${dir.path}${Plat.sep}${name.substring(0, name.length - 3)}.wav');
-      if (!await wav.exists()) {
-        if (!Voice.codec2) throw UnsupportedError(tr('Codec2 ist auf diesem Gerät nicht verfügbar'));
-        await wav.writeAsBytes(Voice.decodeToWav(data));
-      }
-      await OpenFilex.open(wav.path);
+      final data = await fsRead(path);
+      if (!Voice.codec2) throw UnsupportedError(tr('Codec2 ist auf diesem Gerät nicht verfügbar'));
+      await fsOpenBytes(Voice.decodeToWav(data), '${name.toLowerCase().endsWith('.c2') ? name.substring(0, name.length - 3) : name}.wav', 'audio/wav');
     } catch (e) {
       if (context.mounted) toast(context, tr('Sprachnachricht lässt sich nicht abspielen: {0}', [e]), error: true);
     }
     return;
   }
-  await OpenFilex.open(path);
+  try {
+    await fsOpen(path, name, mimeFor(name));
+  } catch (e) {
+    if (context.mounted) toast(context, tr('Datei lässt sich nicht öffnen: {0}', [e]), error: true);
+  }
 }
 
 /// Bild oder Datei in einer Nachricht.
@@ -898,7 +985,7 @@ class _Attachment extends StatelessWidget {
   Widget build(BuildContext context) {
     final rc = context.rc;
     final path = m.file;
-    final exists = path != null && File(path).existsSync();
+    final exists = fsExists(path);
     final done = m.progress >= 1 || (m.mine && m.status != MsgStatus.pending);
     final kb = ((m.fileSize ?? 0) / 1024).toStringAsFixed(1);
     final fg = m.mine ? rc.mineText : null;
@@ -909,20 +996,30 @@ class _Attachment extends StatelessWidget {
           context: context,
           builder: (ctx) => Dialog(
             insetPadding: const EdgeInsets.all(12),
-            child: InteractiveViewer(maxScale: 6, child: Image.file(File(path))),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Flexible(child: InteractiveViewer(maxScale: 6, child: fsImage(path))),
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: TextButton.icon(
+                  onPressed: () => _openAttachment(context, path, m.text),
+                  icon: Icon(fsDownloadOnly ? Icons.download : Icons.open_in_new, size: 18),
+                  label: Text(fsDownloadOnly ? tr('Herunterladen') : tr('Öffnen')),
+                ),
+              ),
+            ]),
           ),
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(8),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 240, maxWidth: 320),
-            child: Image.file(File(path), fit: BoxFit.contain),
+            child: fsImage(path!, fit: BoxFit.contain),
           ),
         ),
       );
     } else {
       body = InkWell(
-        onTap: exists ? () => _openAttachment(context, path) : null,
+        onTap: exists ? () => _openAttachment(context, path!, m.text) : null,
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Icon(
               m.isImage
@@ -937,7 +1034,28 @@ class _Attachment extends StatelessWidget {
           Flexible(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(m.text, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w600, color: fg)),
-              Text('$kb KB${exists ? tr(' · antippen zum Öffnen') : ''}', style: TextStyle(fontSize: 11.5, color: fg ?? rc.muted)),
+              Text('$kb KB${exists ? (fsDownloadOnly ? tr(' · antippen zum Herunterladen') : tr(' · antippen zum Öffnen')) : ''}', style: TextStyle(fontSize: 11.5, color: fg ?? rc.muted)),
+              if (!exists && app.canFetchFile(m))
+                app.fileLoading.contains(m)
+                    ? Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                          const SizedBox(width: 8),
+                          Text(tr('wird von der Node geholt …'), style: TextStyle(fontSize: 11.5, color: fg ?? rc.muted)),
+                        ]),
+                      )
+                    : TextButton.icon(
+                        style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact, foregroundColor: fg),
+                        onPressed: () async {
+                          final err = await app.fetchFile(m);
+                          if (err != null && context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+                          }
+                        },
+                        icon: const Icon(Icons.cloud_download_outlined, size: 18),
+                        label: Text(tr('Von der Node laden')),
+                      ),
             ]),
           ),
         ]),

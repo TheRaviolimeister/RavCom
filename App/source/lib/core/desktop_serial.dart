@@ -48,8 +48,12 @@ class DesktopSerialTransport implements Transport {
   final String label;
   final StreamController<Uint8List> _ctrl = StreamController<Uint8List>.broadcast();
   StreamSubscription<Uint8List>? _sub;
+  /// Bytes pro Schreibstück: etwa 15 ms Leitungszeit, damit die Oberfläche zwischendurch weiterläuft.
+  final int _piece;
+  /// Schreibvorgänge nacheinander (zwischen den Stücken kommt sonst ein anderer Rahmen dazwischen).
+  Future<void> _queue = Future.value();
 
-  DesktopSerialTransport._(this._port, this._reader, this.label) {
+  DesktopSerialTransport._(this._port, this._reader, this.label, int baud) : _piece = (baud ~/ 10 * 15 ~/ 1000).clamp(64, 4096) {
     _sub = _reader.stream.listen(_ctrl.add, onError: _ctrl.addError, onDone: () => _ctrl.close());
   }
 
@@ -71,19 +75,29 @@ class DesktopSerialTransport implements Transport {
       ..dsr = SerialPortDsr.ignore
       ..xonXoff = SerialPortXonXoff.disabled;
     p.config = cfg;
-    return DesktopSerialTransport._(p, SerialPortReader(p, timeout: 20), name);
+    return DesktopSerialTransport._(p, SerialPortReader(p, timeout: 20), name, baud);
   }
 
   @override
   Stream<Uint8List> get input => _ctrl.stream;
 
   @override
-  Future<void> write(Uint8List data) async {
+  Future<void> write(Uint8List data) {
+    final f = _queue.then((_) => _writeAll(data));
+    _queue = f.catchError((_) {});
+    return f;
+  }
+
+  /// Blockierendes Schreiben in kleinen Stücken: ein großes Paket (Bild über die Node-Konsole, 115200 Baud) hielt die
+  /// Oberfläche sonst sekundenlang an.
+  Future<void> _writeAll(Uint8List data) async {
     var off = 0;
     while (off < data.length) {
-      final n = _port.write(Uint8List.sublistView(data, off), timeout: 500);
+      final end = off + _piece < data.length ? off + _piece : data.length;
+      final n = _port.write(Uint8List.sublistView(data, off, end), timeout: 500);
       if (n <= 0) throw Exception(tr('Schreiben auf {0} fehlgeschlagen', [label]));
       off += n;
+      if (off < data.length) await Future<void>.delayed(Duration.zero);
     }
   }
 

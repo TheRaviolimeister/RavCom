@@ -4,11 +4,13 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/filestore.dart';
 import '../core/bytes.dart';
 import '../core/demo.dart';
 import '../core/modem.dart';
@@ -289,6 +291,49 @@ class NodeApp extends ChangeNotifier {
     changed(save: true);
     if (s.connected) await applyMode(s);
     return txt;
+  }
+
+  /// Laufende Messung der Frequenzkorrektur per Knopf: Rolle → Ende der Messung.
+  final Map<String, DateTime> corrScan = {};
+
+  /// Frequenzkorrektur jetzt messen: Visitenkarte mit Antwortwunsch senden, bis zu 90 s Meshtastic-Pakete direkt
+  /// gehörter Knoten sammeln (mind. 3, besser 6) und die Abweichung übernehmen.
+  Future<String> scanFreqCorr(ModemSlot s) async {
+    if (!s.connected) return tr('Modul nicht verbunden.');
+    if (modeOf(s) != RadioMode.meshtastic) {
+      return tr('Messen geht nur im Meshtastic-Betrieb – gemessen wird an Paketen anderer Meshtastic-Knoten.');
+    }
+    if (corrScan.containsKey(s.role)) return tr('Messung läuft schon.');
+    freqErr[s.role]!.clear();
+    corrScan[s.role] = DateTime.now().add(const Duration(seconds: 90));
+    notifyListeners();
+    sendNodeInfo(wantResponse: true); // Nachbarn antworten mit ihrer Visitenkarte → Pakete zum Messen
+    var n = 0;
+    while (true) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      final end = corrScan[s.role];
+      n = freqErr[s.role]!.length;
+      if (end == null || n >= 6 || DateTime.now().isAfter(end)) break;
+      notifyListeners();
+    }
+    final cancelled = !corrScan.containsKey(s.role);
+    corrScan.remove(s.role);
+    notifyListeners();
+    if (cancelled) return tr('Messung abgebrochen.');
+    if (n < 3) {
+      return tr('Nur {0} passende Pakete gehört – zu wenig. Später noch einmal messen (braucht Meshtastic-Knoten in Reichweite).', [n]);
+    }
+    final avg = freqErrAvg(s, minCount: 3)!;
+    if (avg.abs() < 300) {
+      freqErr[s.role]!.clear();
+      return tr('Frequenz passt: Rest-Abweichung nur {0} kHz aus {1} Paketen.', [(avg / 1000).toStringAsFixed(2), n]);
+    }
+    return applyFreqCorr(s);
+  }
+
+  void cancelFreqScan(ModemSlot s) {
+    corrScan.remove(s.role);
+    notifyListeners();
   }
 
   /// Größte glaubhafte Frequenzkorrektur (±50 ppm vom Band) in Hz.
@@ -1571,6 +1616,12 @@ class NodeApp extends ChangeNotifier {
       await _pushBoxSettings();
       await _syncBox();
       await _syncOwn();
+      if (Plat.web) unawaited(_refetchFiles());
+      if (!Plat.web && settings.autoUpdate && nodeCanUpdate && !nodeUpdBusy) {
+        unawaited(checkNodeUpdate().then((_) {
+          if (nodeUpdateNewer) notice(tr('Neue Node-Software {0} verfügbar – Einstellungen → Updates', [nodePkg!.version]));
+        }));
+      }
       unawaited(_pushOwn());
     } catch (e) {
       if (nb != null && !identical(box, nb)) unawaited(nb.close());
@@ -1578,6 +1629,140 @@ class NodeApp extends ChangeNotifier {
     } finally {
       _boxOpening = false;
       notifyListeners();
+    }
+  }
+
+  // ------------------------------------------------------------------ Node-Update aus der App
+  NodePackage? nodePkg; // neuestes Paket auf GitHub (nach checkNodeUpdate)
+  String nodeUpdStatus = '';
+  double? nodeUpdProgress;
+  bool nodeUpdBusy = false;
+
+  /// Softwarestand der verbundenen Node (lr2021d-Version, Paketversion), oder null.
+  Map<String, dynamic>? get nodeSw => (box?.hello['sw'] as Map?)?.cast<String, dynamic>();
+  bool get nodeCanUpdate => boxActive && box!.caps.contains('update');
+
+  /// Ist das Paket auf GitHub neuer als das auf der Node? (Node ohne Paketversion = alt.)
+  bool get nodeUpdateNewer {
+    final p = nodePkg;
+    if (p == null) return false;
+    final have = (nodeSw?['package'] as String?) ?? '';
+    return have.isEmpty || Updater.compare(p.version, have) > 0;
+  }
+
+  Future<void> checkNodeUpdate() async {
+    if (nodeUpdBusy) return;
+    nodeUpdBusy = true;
+    nodeUpdStatus = tr('suche nach Updates …');
+    notifyListeners();
+    try {
+      nodePkg = await Updater.nodePackage();
+      nodeUpdStatus = nodeUpdateNewer
+          ? tr('Node-Software {0} ist verfügbar.', [nodePkg!.version])
+          : tr('Die Node ist aktuell ({0}).', [nodePkg!.version]);
+    } catch (e) {
+      nodeUpdStatus = e.toString().replaceFirst('Exception: ', '');
+    } finally {
+      nodeUpdBusy = false;
+      notifyListeners();
+    }
+  }
+
+  /// Neueste Node-Software von GitHub laden und über die bestehende Verbindung (WLAN, Kabel, Bluetooth) auf die Node
+  /// spielen. Die Node prüft die Prüfsumme, spielt ein und startet ihren Dienst neu. Gibt Fehlertext oder null zurück.
+  Future<String?> updateNode() async {
+    if (nodeUpdBusy) return null;
+    if (!nodeCanUpdate) return tr('Die Node kann so noch nicht aktualisiert werden (Node-Software 1.12 oder neuer nötig – einmal über die Web-Oberfläche einspielen).');
+    nodeUpdBusy = true;
+    nodeUpdProgress = 0;
+    try {
+      final p = nodePkg ?? await Updater.nodePackage();
+      nodePkg = p;
+      nodeUpdStatus = tr('lade Node-Software {0} …', [p.version]);
+      notifyListeners();
+      final data = await Updater.fetchNodePackage(p, (f) {
+        nodeUpdProgress = f * 0.3;
+        notifyListeners();
+      });
+      final sha = crypto.sha256.convert(data).toString();
+      final nb = box;
+      if (nb == null || nb.closed) throw Exception(tr('Keine Verbindung zur Node.'));
+      await nb.call('update_begin', {'size': data.length, 'sha256': sha});
+      const step = 32 * 1024;
+      var off = 0;
+      final t0 = DateTime.now();
+      while (off < data.length) {
+        final end = off + step < data.length ? off + step : data.length;
+        final r = await nb.call('update_chunk', {'off': off, 'data': base64Encode(data.sublist(off, end))}, const Duration(seconds: 60));
+        off = r['ok'] == true ? end : (r['got'] as int? ?? off);
+        nodeUpdProgress = 0.3 + 0.65 * off / data.length;
+        final sec = DateTime.now().difference(t0).inMilliseconds / 1000;
+        final left = off > 0 ? ((data.length - off) * sec / off).round() : 0;
+        nodeUpdStatus = tr('übertrage zur Node: {0} von {1} KB · noch ca. {2}', [off ~/ 1024, data.length ~/ 1024, fmtEta(left)]);
+        notifyListeners();
+      }
+      nodeUpdStatus = tr('Node spielt das Update ein …');
+      notifyListeners();
+      await nb.call('update_end', const {}, const Duration(seconds: 180));
+      nodeUpdProgress = 1;
+      nodeUpdStatus = tr('Node-Software {0} eingespielt. Die Node startet ihren Dienst neu, die App verbindet sich gleich wieder.', [p.version]);
+      _log(tr('Node'), LogKind.info, nodeUpdStatus);
+      return null;
+    } catch (e) {
+      nodeUpdStatus = tr('Node-Update fehlgeschlagen: {0}', [e.toString().replaceFirst('Exception: ', '')]);
+      return nodeUpdStatus;
+    } finally {
+      nodeUpdBusy = false;
+      Future.delayed(const Duration(seconds: 3), () {
+        nodeUpdProgress = null;
+        notifyListeners();
+      });
+      notifyListeners();
+    }
+  }
+
+  /// Nachrichten, deren Datei gerade von der Node geholt wird / schon vergeblich versucht wurde.
+  final Set<Message> fileLoading = {};
+  final Set<Message> _fileTried = {};
+
+  /// Kann die Datei dieser Nachricht von der Node geholt werden (sie fehlt hier, die Node hat sie vielleicht)?
+  bool canFetchFile(Message m) {
+    if (!boxActive || m.file == null || fsExists(m.file) || m.chat != 'lr') return false;
+    if (m.mine) return (m.nodeFile ?? '').isNotEmpty;
+    return box!.caps.contains('filefind') && m.progress >= 1;
+  }
+
+  /// Fehlende Datei einer Nachricht von der Node holen (eigene: aus dem Chatverlauf der Node, empfangene: aus ihrem
+  /// Empfangsspeicher). Gibt einen Fehlertext oder null zurück.
+  Future<String?> fetchFile(Message m) async {
+    final nb = box;
+    if (nb == null || nb.closed) return tr('Keine Verbindung zur Node.');
+    if (!fileLoading.add(m)) return null;
+    notifyListeners();
+    try {
+      final r = m.mine
+          ? await nb.call('file_get', {'name': m.nodeFile}, const Duration(seconds: 90))
+          : await nb.call('file_find', {'xfer': m.pktId, 'name': m.text, 'size': m.fileSize}, const Duration(seconds: 90));
+      m.file = await fsSave(m.mine ? 'sent' : 'received', m.text.isEmpty ? (r['name'] as String? ?? 'datei') : m.text,
+          base64Decode(r['data'] as String));
+      _scheduleSave();
+      return null;
+    } catch (e) {
+      return tr('Datei nicht von der Node zu holen: {0}', [e]);
+    } finally {
+      _fileTried.add(m);
+      fileLoading.remove(m);
+      notifyListeners();
+    }
+  }
+
+  /// Web-App nach dem Neuladen: Bilder der letzten Nachrichten wieder von der Node holen (Dateien liegen im Browser
+  /// nur im Speicher).
+  Future<void> _refetchFiles() async {
+    final want = messages.reversed.where((m) => m.isImage && !_fileTried.contains(m) && canFetchFile(m)).take(30).toList();
+    for (final m in want) {
+      if (!boxActive) return;
+      await fetchFile(m);
     }
   }
 
@@ -1625,10 +1810,10 @@ class NodeApp extends ChangeNotifier {
       if (modeOf(s) == RadioMode.lrfunk) {
         // erlaubte Leistung je schneller Stufe (Bandbreite): damit darf die Node auf schnelle Dateien antworten
         final m = <String, int>{};
-        for (final p in FileTempo.profiles.values) {
+        for (final bw in FileTempo.customBws) {
           final c = baseCfg(s, RadioMode.lrfunk);
-          final lim = powerLimit(c.freqHz, bwHz: p.$1, licensed: settings.licensed, antennaGainDbi: antGain(s), chipMaxSub: s.fe?.outMaxDbm);
-          if (lim.allowed && c.freqHz < 1000000000) m['${p.$1}'] = lim.maxDbm;
+          final lim = powerLimit(c.freqHz, bwHz: bw, licensed: settings.licensed, antennaGainDbi: antGain(s), chipMaxSub: s.fe?.outMaxDbm);
+          if (lim.allowed && c.freqHz < 1000000000) m['$bw'] = lim.maxDbm;
         }
         fast[s.role] = m;
       }
@@ -1663,7 +1848,7 @@ class NodeApp extends ChangeNotifier {
   /// mit ihr verbindet, dieselben Werte bekommt.
   static const _nodeKeys = [
     'long', 'short', 'call', 'ch', 'preset', 'pwrHf', 'pwrLf', 'pwrAuto', 'lic', 'hop', 'role', 'rebc', 'modeA',
-    'modeB', 'lr', 'manA', 'manB', 'ovrA', 'ovrB', 'lrAck', 'lrFile2', 'lrFile24', 'lrTempo', 'lrFileLoud', 'lrFileClear',
+    'modeB', 'lr', 'manA', 'manB', 'ovrA', 'ovrB', 'lrAck', 'lrFile2', 'lrFile24', 'lrTempo', 'lrTempoSf', 'lrTempoBw', 'lrFileLoud', 'lrFileClear',
     'lrBeacon', 'niH', 'pos', 'posInt', 'posPrec', 'telInt', 'gainHf', 'gainLf', 'keep', 'mtBridge', 'mtApi', 'nodeWebApp',
     'aprsSsid', 'aprsBcn', 'aprsSym', 'aprsCmt', 'aprsDigi', 'aprsIgate',
   ];
@@ -1766,14 +1951,14 @@ class NodeApp extends ChangeNotifier {
         final args = <String, dynamic>{'msg': m.toJson()..remove('bs')};
         if (m.file != null && m.nodeFile == null) {
           try {
-            final f = File(m.file!);
-            if (await f.exists() && await f.length() <= NodeApp.maxFileBytes) {
-              args['data'] = base64Encode(await f.readAsBytes());
+            if (fsExists(m.file)) {
+              final d = await fsRead(m.file!);
+              if (d.length <= NodeApp.maxFileBytes) args['data'] = base64Encode(d);
             }
           } catch (_) {}
         }
-        await nb.call('own', args, const Duration(seconds: 40));
-        if (args.containsKey('data')) m.nodeFile = '';
+        final r = await nb.call('own', args, const Duration(seconds: 40));
+        if (args.containsKey('data')) m.nodeFile = (r['fname'] as String?) ?? '';
         m.boxSig = sig;
         changedAny = true;
       }
@@ -1819,15 +2004,11 @@ class NodeApp extends ChangeNotifier {
             ..boxSig = '${m.status.name}|${m.info}'
             ..file = null;
           final fname = item['fname'] as String?;
-          if (fname != null && dataDir != null) {
+          if (fname != null) {
             try {
               final f = await nb.call('file_get', {'name': fname}, const Duration(seconds: 60));
-              final dir = Directory('$dataDir${Plat.sep}sent');
-              await dir.create(recursive: true);
-              final out = File('${dir.path}${Plat.sep}$fname');
-              await out.writeAsBytes(base64Decode(f['data'] as String));
               m
-                ..file = out.path
+                ..file = await fsSave('sent', fname, base64Decode(f['data'] as String), unique: false)
                 ..nodeFile = fname;
             } catch (_) {}
           }
@@ -1992,7 +2173,11 @@ class NodeApp extends ChangeNotifier {
         msg.info = tr('Node kündigt die Datei an …');
         break;
       case 'sendet':
-        msg.info = tr('Node sendet …');
+        final chan = j['chan'] as String? ?? '';
+        final eta = (j['eta'] as num?)?.toInt();
+        msg.info = chan.isEmpty
+            ? tr('Node sendet …')
+            : (eta == null || eta <= 0 ? tr('Node sendet mit {0}', [chan]) : tr('Node sendet mit {0} · noch ca. {1}', [chan, fmtEta(eta)]));
         break;
       case 'sendet nach':
         msg.info = tr('Runde {0}: {1} fehlende Teile werden nachgesendet', [j['round'], miss.values.fold<int>(0, (a, b) => a + (b as int))]);
@@ -2160,6 +2345,8 @@ class NodeApp extends ChangeNotifier {
       ..info = tr('{0} Teile', [chunks.length]);
     messages.add(msg);
     final x = _OutXfer(xfer, chunks, msg, s);
+    final base = cfgFor(s, RadioMode.lrfunk);
+    x.chan = fast ? fastLabel(fastCfg) : 'SF${base.sf} · ${fmtBw(base.bwHz)}';
     _outX[xfer] = x;
     if (settings.lrFileLoud) _announce(x, data.length, mime, name);
     if (fast) {
@@ -2239,7 +2426,23 @@ class NodeApp extends ChangeNotifier {
       final pkt = LrPacket.build(LrType.file, me, _newId(), call, '', x.chunks[i]);
       _enqueueFile(x.slot, pkt, tr('Datei {0}: Teil {1}/{2}', [x.msg.text, i + 1, x.chunks.length]), (ev) {
         x.sent.add(i);
-        if (x.round == 0) x.msg.progress = x.sent.length / x.chunks.length;
+        if (x.round == 0) {
+          x.msg.progress = x.sent.length / x.chunks.length;
+          // Restzeit aus dem bisherigen Tempo dieser Runde
+          final now = DateTime.now();
+          if (x.t0 == null) {
+            x.t0 = now;
+            x.n0 = x.sent.length;
+          }
+          final done = x.sent.length - x.n0;
+          final left = x.chunks.length - x.sent.length;
+          if (done >= 2 && left > 0) {
+            final sec = (left * now.difference(x.t0!).inMilliseconds / done / 1000).round();
+            x.msg.info = tr('{0} · noch ca. {1}', [x.chan, fmtEta(sec)]);
+          } else if (left > 0) {
+            x.msg.info = x.chan;
+          }
+        }
         if (!ev.ok) x.msg.info = statusText(ev.status);
         x.inFlight--;
         if (x.inFlight == 0 && !x.finished) {
@@ -2383,7 +2586,8 @@ class NodeApp extends ChangeNotifier {
   /// Schnelle Funkwerte auf der LR-Frequenz (ohne Frequenzkorrektur) für eine Datei, oder null = normal senden.
   LoraCfg? fileTempoCfg(ModemSlot s) {
     final base = baseCfg(s, RadioMode.lrfunk);
-    final p = FileTempo.profiles[fileTempoNow(s)];
+    final t = fileTempoNow(s);
+    final p = t == FileTempo.custom ? (settings.lrTempoBw, settings.lrTempoSf) : FileTempo.profiles[t];
     if (p == null || base.freqHz > 1000000000) return null;
     final c = LoraCfg(freqHz: base.freqHz, bwHz: p.$1, sf: p.$2, cr: 5, sync: base.sync, powerDbm: 0, preamble: 12);
     // nur wenn es deutlich schneller ist als die normalen Werte
@@ -2462,6 +2666,10 @@ class NodeApp extends ChangeNotifier {
     });
     // wer erst auf dem normalen Kanal fehlende Teile meldet (Angebot verpasst, zu schwach), bekommt sie dort
     x.fast = false;
+    final base = cfgFor(x.slot, RadioMode.lrfunk);
+    x
+      ..chan = 'SF${base.sf} · ${fmtBw(base.bwHz)}'
+      ..t0 = null;
     if (x.ackedBy.isEmpty && !x.fallback) {
       x
         ..fallback = true
@@ -2629,19 +2837,7 @@ class NodeApp extends ChangeNotifier {
     final data = b.toBytes();
     var name = x.name.isEmpty ? 'lr2021_${x.xfer.toRadixString(16)}' : x.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
     try {
-      final dir = await getApplicationDocumentsDirectory();
-      final d = Directory('${dir.path}${Plat.sep}LR2021${Plat.sep}received');
-      await d.create(recursive: true);
-      var f = File('${d.path}${Plat.sep}$name');
-      var k = 1;
-      while (await f.exists()) {
-        final dot = name.lastIndexOf('.');
-        final n2 = dot > 0 ? '${name.substring(0, dot)}_$k${name.substring(dot)}' : '${name}_$k';
-        f = File('${d.path}${Plat.sep}$n2');
-        k++;
-      }
-      await f.writeAsBytes(data);
-      x.msg.file = f.path;
+      x.msg.file = await fsSave('received', name, data);
     } catch (err) {
       _log('App', LogKind.err, tr('Datei konnte nicht gespeichert werden'), '$err');
     }
@@ -3736,6 +3932,9 @@ String hhmmNow() {
   return (dist, brg);
 }
 
+/// Restzeit kurz: „45 s“ oder „3:20 min“.
+String fmtEta(int sec) => sec < 90 ? tr('{0} s', [sec]) : tr('{0} min', ['${sec ~/ 60}:${(sec % 60).toString().padLeft(2, '0')}']);
+
 class _OutXfer {
   final int xfer;
   final List<Uint8List> chunks;
@@ -3749,6 +3948,9 @@ class _OutXfer {
   int round = 0, probes = 0, inFlight = 0;
   bool finished = false;
   bool fast = false, fallback = false; // schneller Dateikanal / danach mit den normalen Werten wiederholt
+  String chan = ''; // Funkwerte, mit denen gerade gesendet wird (Anzeige)
+  DateTime? t0; // Beginn der laufenden Runde (Restzeit)
+  int n0 = 0; // gesendete Teile beim Beginn der Runde
   Timer? timer, collect;
   _OutXfer(this.xfer, this.chunks, this.msg, this.slot);
 }

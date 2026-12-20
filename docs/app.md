@@ -10,7 +10,7 @@ From the latest [release](https://github.com/TheRaviolimeister/RavCom/releases/l
 | System | File | Installation |
 |---|---|---|
 | Android | `LR2021-Node-android.apk` | open it, allow installing from this source |
-| Windows | `LR2021-Node-windows-x64.zip` | unzip, start `lr2021_app.exe` |
+| Windows | `LR2021-Node-windows-x64.zip` | unzip, start `RavCom.exe` (older versions: `lr2021_app.exe`) |
 | Linux (x64) | `LR2021-Node-linux-x64.tar.gz` | unpack, start `lr2021_app` |
 | iPhone / iPad | TestFlight invitation link, or `LR2021-Node-ios.ipa` | see below |
 

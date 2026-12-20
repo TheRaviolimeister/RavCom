@@ -97,15 +97,85 @@ class _SlotPanel extends StatelessWidget {
         ),
       if (s.connected) ...[
         const SizedBox(height: 4),
-        _LiveBox(s),
-        const SizedBox(height: 12),
-        _ModeBox(s),
-        const SizedBox(height: 12),
-        _InfoBox(s),
-        const SizedBox(height: 12),
-        _ActionsBox(s),
+        _StatusLine(s),
       ],
     ]);
+  }
+}
+
+/// Kurzer Stand eines verbundenen Moduls auf der Funk-Seite; alles Weitere unter Einstellungen → Funk.
+class _StatusLine extends StatelessWidget {
+  final ModemSlot s;
+  const _StatusLine(this.s);
+
+  @override
+  Widget build(BuildContext context) {
+    final rc = context.rc;
+    final cfg = s.config?.lora;
+    final rssi = s.liveRssi;
+    return Section(
+      title: radioModeName(app.modeOf(s)),
+      accent: rc.band(s.role),
+      trailing: Text(s.transmitting ? tr('SENDET') : tr('EMPFANG'),
+          style: mono(context, size: 11, color: s.transmitting ? rc.crit : rc.ok, weight: FontWeight.w700)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (cfg != null) Text(cfg.summary, style: mono(context, size: 12.5)),
+        Text(
+            tr('{0} dBm Sendeleistung · Rauschen {1} dBm · letztes Paket {2}',
+                [cfg?.powerDbm ?? '–', rssi == null ? '–' : rssi.toStringAsFixed(0), s.lastRx == null ? '–' : ago(s.lastRx)]),
+            style: TextStyle(color: rc.muted, fontSize: 12)),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            onPressed: () => app.openSettings('radio'),
+            icon: const Icon(Icons.tune, size: 18),
+            label: Text(tr('Betriebsart, Sendeleistung und Werkzeuge')),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Einstellungen → Funk und Sendeleistung: Betriebsart, Kanal, Modem-Werte und Werkzeuge je Modul.
+class RadioModemSettings extends StatelessWidget {
+  const RadioModemSettings({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final rc = context.rc;
+    return ListenableBuilder(
+      listenable: app,
+      builder: (context, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (final s in app.slots) ...[
+          Row(children: [
+            Container(width: 4, height: 26, color: rc.band(s.role)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text('${s.band} · ${s.espName}',
+                  style: mono(context, size: 16, weight: FontWeight.w700, color: rc.band(s.role))),
+            ),
+          ]),
+          const SizedBox(height: 8),
+          if (!s.connected)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: Text(tr('Nicht verbunden – verbinden auf der Seite „Funk“.'), style: TextStyle(color: rc.muted, fontSize: 12.5)),
+            )
+          else ...[
+            _LiveBox(s),
+            const SizedBox(height: 12),
+            _ModeBox(s),
+            const SizedBox(height: 12),
+            _InfoBox(s),
+            const SizedBox(height: 12),
+            _ActionsBox(s),
+            const SizedBox(height: 20),
+          ],
+        ],
+      ]),
+    );
   }
 }
 
@@ -319,6 +389,21 @@ class _ModeBoxState extends State<_ModeBox> {
           const SizedBox(height: 6),
           Text(tr('Klartext mit Rufzeichen. Alle Stationen im eigenen Netz brauchen dieselben Werte.'),
               style: TextStyle(color: rc.muted, fontSize: 12)),
+          if (st.lrCfg.sf != 9 || st.lrCfg.bwHz != 125000 || st.lrCfg.freqHz != Settings.lrDefaultHz)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                  tr('Achtung: Diese Werte weichen vom Standard ab (433,650 MHz · 125 kHz · SF9). Andere Stationen hören dich nur, wenn sie genau dieselben Werte eingestellt haben.'),
+                  style: TextStyle(color: rc.warn, fontSize: 12)),
+            ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => app.openSettings('lr'),
+              icon: const Icon(Icons.speed, size: 18),
+              label: Text(tr('Bilder schneller senden: Datei-Tempo (stellt die Empfänger nur für die Übertragung um)')),
+            ),
+          ),
           const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
             OutlinedButton.icon(
@@ -356,7 +441,6 @@ class _ModeBoxState extends State<_ModeBox> {
             ),
           ]);
         }),
-        Text(tr('Leistung, Lizenz und Antenne: Einstellungen → Sendeleistung und Lizenz'), style: TextStyle(fontSize: 11.5, color: rc.muted)),
         const SizedBox(height: 12),
         Align(
           alignment: Alignment.centerRight,

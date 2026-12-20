@@ -8,6 +8,34 @@
   settings for the transfer and come back afterwards. Stations that do not answer there (too far away, older
   version) get the file with the normal settings. *Automatic* (default) chooses by the signal of the stations
   heard recently. Works with the app alone and through the node (node software 1.7.0).
+- **App name RavCom everywhere:** the Windows program is now `RavCom.exe` (was `lr2021_app.exe`) and gets a Start
+  menu entry *RavCom*, so Windows search finds it by name; the old file is removed after the update. Window titles,
+  program details, the Linux program and the web app title are RavCom as well.
+- **New logo:** a ravioli with the four antennas of the node (868 MHz, 2× 2.4 GHz, 433 MHz) as app icon on all
+  systems, in the web app and on the node web page; the RavCom lettering with the ravioli as "o" in the settings.
+- **Update the node from the app** (Settings → Updates): the app downloads the newest node software from GitHub and
+  sends it to the node over the existing connection (WLAN, cable or Bluetooth), with checksum check and progress.
+  The app reports when new node software is available. Needs node software 1.12 once (install it through the web
+  interface one last time).
+- **File speed: custom values.** Besides *automatic*, *fast* and *faster* you can choose spreading factor and
+  bandwidth for files yourself. The receivers switch to the announced values for the transfer and back afterwards,
+  their own channel stays unchanged. A warning appears when the LR channel itself is set to non-standard values.
+- **Speed and time left in the chat:** while a file is sent, the chat shows the radio values in use and about how
+  long it will still take (also for files sent by the node).
+- **Drag and drop:** on the PC and in the web app a file can be dragged into the LR radio chat to send it.
+- **Web app: pictures after reloading.** The web app fetches sent and received pictures from the node again after the
+  page was reloaded; *Load from the node* fetches any other file.
+- **Guide:** Settings → Guide now explains all features, each with a link to its settings.
+- **Radio page tidied up:** the Radio page now only shows what is needed to connect plus a short status per module.
+  Mode, channel values, live level, modem details and tools moved to Settings → Radio and TX power.
+- **Frequency correction:** new button *Measure now* – asks the neighbours for their node info and measures the
+  crystal offset from their replies (up to 90 s). The switch *Adjust automatically* (and several other switches in
+  the settings) could not be turned off visibly; fixed. The correction field now follows measured values.
+- **Web app: pictures and files.** Sending pictures and files works in the web app (the picture is prepared once
+  with a progress note instead of seemingly doing nothing). Sent and received pictures are shown in the chat and
+  can be downloaded. In the web app some settings categories showed the wrong content; fixed.
+- **Desktop app no longer freezes when sending a picture over the node cable:** data is written to the serial port
+  in small pieces, so the window stays responsive; several transfers at once can no longer mix up and crash.
 - **Windows app starts on PCs without the Visual C++ runtime:** the three Microsoft runtime files
   (vcruntime140.dll, vcruntime140_1.dll, msvcp140.dll) now come with the app. Before, a fresh Windows (for example a
   tablet) reported them as missing.

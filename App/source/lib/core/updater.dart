@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart' as crypto;
@@ -13,7 +14,7 @@ import '../i18n.dart';
 import 'plat.dart';
 
 /// Version dieser App (beim Bauen per --dart-define=APP_VERSION=… gesetzt).
-const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '1.11.0');
+const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '1.12.0');
 
 /// GitHub-Repository mit den Releases (beim Bauen per --dart-define=UPDATE_REPO=besitzer/name gesetzt).
 const updateRepo = String.fromEnvironment('UPDATE_REPO', defaultValue: 'TheRaviolimeister/RavCom');
@@ -37,6 +38,14 @@ class UpdateInfo {
 ///   iOS:     Download-Seite öffnen; mit AltStore/SideStore (Quelle im Zweig „dist“) kommen Updates automatisch
 /// Ist die GitHub-Schnittstelle gestört, kommen Versionsinfo und Dateien aus dem Zweig „dist“
 /// (raw.githubusercontent.com bzw. jsDelivr). Heruntergeladene Dateien werden per SHA-256 geprüft.
+/// Node-Update-Paket eines Releases.
+class NodePackage {
+  final String version, name, sha256;
+  final List<String> urls;
+  final int size;
+  const NodePackage(this.version, this.name, this.urls, this.size, this.sha256);
+}
+
 class Updater extends ChangeNotifier {
   UpdateInfo? available;
   String status = '';
@@ -233,6 +242,69 @@ class Updater extends ChangeNotifier {
       }
     }
     throw Exception(errors.isEmpty ? tr('Download fehlgeschlagen') : errors.join(' / '));
+  }
+
+  /// Neuestes Node-Update-Paket (Release-Asset LR2021-Node-update-X.tar.gz) suchen: erst Spiegel (mit Prüfsumme),
+  /// dann GitHub-Schnittstelle.
+  static Future<NodePackage> nodePackage() async {
+    final errors = <String>[];
+    for (final base in [rawBase, cdnBase]) {
+      try {
+        final j = await _getJson('$base/latest.json');
+        final v = (j['version'] as String? ?? '').trim();
+        final name = 'LR2021-Node-update-$v.tar.gz';
+        final a = ((j['assets'] as Map?)?[name] as Map?)?.cast<String, dynamic>();
+        if (v.isEmpty || a == null) throw Exception(tr('kein Node-Paket in Version {0}', [v]));
+        return NodePackage(v, name, ['https://github.com/$updateRepo/releases/download/v$v/$name', '$base/$name'],
+            a['size'] as int? ?? 0, a['sha256'] as String? ?? '');
+      } catch (e) {
+        errors.add(e.toString().replaceFirst('Exception: ', '').split('\n').first);
+      }
+    }
+    try {
+      final j = await _getJson('https://api.github.com/repos/$updateRepo/releases/latest', github: true);
+      final v = (j['tag_name'] as String? ?? '').replaceFirst(RegExp(r'^[vV]'), '');
+      final a = (j['assets'] as List? ?? const [])
+          .cast<Map<String, dynamic>>()
+          .where((x) => (x['name'] as String? ?? '').startsWith('LR2021-Node-update-'))
+          .firstOrNull;
+      if (a == null) throw Exception(tr('kein Node-Paket in Version {0}', [v]));
+      return NodePackage(v, a['name'] as String, [a['browser_download_url'] as String], a['size'] as int? ?? 0, '');
+    } catch (e) {
+      errors.add(e.toString().replaceFirst('Exception: ', '').split('\n').first);
+    }
+    throw Exception(tr('Keine Verbindung zum Update-Server ({0}).', [errors.join(' / ')]));
+  }
+
+  /// Node-Paket in den Speicher laden (ein paar MB) und die Prüfsumme vergleichen.
+  static Future<Uint8List> fetchNodePackage(NodePackage p, void Function(double) onProgress) async {
+    final errors = <String>[];
+    for (final url in p.urls) {
+      final c = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+      try {
+        final req = await c.getUrl(Uri.parse(url));
+        req.headers.set(HttpHeaders.userAgentHeader, 'LR2021-Node-App/$appVersion');
+        final res = await req.close().timeout(const Duration(seconds: 30));
+        if (res.statusCode != 200) throw Exception('HTTP ${res.statusCode}');
+        final total = res.contentLength > 0 ? res.contentLength : p.size;
+        final b = BytesBuilder(copy: false);
+        await for (final chunk in res.timeout(const Duration(seconds: 60))) {
+          b.add(chunk);
+          if (total > 0) onProgress(b.length / total);
+        }
+        final data = b.takeBytes();
+        if (p.size > 0 && data.length != p.size) throw Exception(tr('Download unvollständig'));
+        if (p.sha256.isNotEmpty && crypto.sha256.convert(data).toString() != p.sha256.toLowerCase()) {
+          throw Exception(tr('Prüfsumme stimmt nicht'));
+        }
+        return data;
+      } catch (e) {
+        errors.add('${Uri.parse(url).host}: ${e.toString().replaceFirst('Exception: ', '').split('\n').first}');
+      } finally {
+        c.close(force: true);
+      }
+    }
+    throw Exception(errors.join(' / '));
   }
 
   /// Update laden und installieren. Gibt Fehlertext oder null zurück.
