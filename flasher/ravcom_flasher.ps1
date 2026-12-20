@@ -122,7 +122,7 @@ $worker = {
       if ($n -gt 0) {
         $b = New-Object byte[] $n
         $k = $sp.Read($b, 0, $n)
-        $acc += [Text.Encoding]::GetEncoding(28591).GetString($b, 0, $k)
+        $acc += [Text.Encoding]::UTF8.GetString($b, 0, $k)
         foreach ($p in $patterns) { if ($acc -match $p) { return @{ Text = $acc; Hit = $p; M = $Matches } } }
       } else { Start-Sleep -Milliseconds 30 }
     }
@@ -267,8 +267,13 @@ $worker = {
           Start-Sleep -Seconds 3
           $now = Get-NodeVersion $sp
           if ($now -ne $job.Version) { throw ('After the update the node reports {0} instead of {1}.' -f $now, $job.Version) }
-          Log ('DONE – the node now runs {0}. The service restarted by itself, no reboot needed.' -f $now)
-          $sync.Info = 'The node now runs ' + $now + '.'
+          if ($r.Out -match 'reboot|Neustart') {
+            Log ('DONE – the node now runs {0}. Please restart the node once (switch off and on) so that the new system settings take effect.' -f $now)
+            $sync.Info = 'The node now runs ' + $now + ".`n`nPlease restart the node once (switch off and on) so that the new system settings take effect."
+          } else {
+            Log ('DONE – the node now runs {0}. The service restarted by itself, no reboot needed.' -f $now)
+            $sync.Info = 'The node now runs ' + $now + '.'
+          }
         }
         try { Send-Text $sp "exit`r" } catch { }
       } finally { $sp.Close() }
