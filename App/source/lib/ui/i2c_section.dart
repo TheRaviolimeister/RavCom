@@ -45,6 +45,14 @@ const _pages = <String, String>{
   'conn': 'Verbindung (WLAN, GPS, App)',
 };
 
+const _xpages = <String, String>{
+  'prog': 'Fortschritt (Art, Animation, Balken, Restzeit)',
+  'graph': 'Verlauf (Kurve, Tempo, fehlende Teile)',
+  'power': 'Funk (Sendeleistung bzw. Empfangssignal)',
+};
+
+const _durs = [2, 3, 5, 8, 10, 15, 20, 30, 60, 120];
+
 const _pinUses = <String, String>{
   '': 'nicht benutzt',
   'btn_next': 'Taster: nächste Seite',
@@ -424,48 +432,157 @@ class _I2cEditPageState extends State<I2cEditPage> {
         onChanged: (v) => setState(() => _o[key] = v),
       );
 
-  Widget _choice<T>(String title, T value, Map<T, String> items, void Function(T) set) => ListTile(
-        contentPadding: EdgeInsets.zero,
-        title: Text(title),
-        trailing: DropdownButton<T>(
-          value: items.containsKey(value) ? value : items.keys.first,
-          items: [for (final e in items.entries) DropdownMenuItem<T>(value: e.key, child: Text(e.value))],
-          onChanged: (v) => v == null && null is! T ? null : setState(() => set(v as T)),
-        ),
+  Widget _choice<T>(String title, T value, Map<T, String> items, void Function(T) set) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(children: [
+          Expanded(flex: 3, child: Text(title)),
+          const SizedBox(width: 8),
+          Flexible(
+            flex: 2,
+            child: DropdownButton<T>(
+              isExpanded: true,
+              value: items.containsKey(value) ? value : items.keys.first,
+              items: [
+                for (final e in items.entries)
+                  DropdownMenuItem<T>(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis)),
+              ],
+              onChanged: (v) => v == null && null is! T ? null : setState(() => set(v as T)),
+            ),
+          ),
+        ]),
       );
 
+  /// Ablauf-Liste: Seiten an/aus, Reihenfolge per Ziehen, eigene Dauer je Seite.
+  Widget _flow(String enKey, String orderKey, String durKey, Map<String, String> labels) {
+    final order = <String>[
+      for (final k in ((_o[orderKey] as List?) ?? (_o[enKey] as List?) ?? const []).cast<String>())
+        if (labels.containsKey(k)) k,
+    ];
+    for (final k in labels.keys) {
+      if (!order.contains(k)) order.add(k);
+    }
+    final on = ((_o[enKey] as List?) ?? labels.keys.toList()).cast<String>().toSet();
+    final dur = Map<String, dynamic>.from((_o[durKey] as Map?) ?? const {});
+    void save(Set<String> en) {
+      _o[orderKey] = List<String>.from(order);
+      _o[enKey] = [for (final k in order) if (en.contains(k)) k];
+    }
+
+    void toggle(String k, bool v) => setState(() {
+          final n = {...on};
+          v ? n.add(k) : n.remove(k);
+          if (n.isEmpty) {
+            toast(context, tr('Mindestens eine Seite muss an sein.'), error: true);
+            return;
+          }
+          save(n);
+        });
+
+    return ReorderableListView(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      buildDefaultDragHandles: false,
+      onReorder: (a, b) => setState(() {
+        if (b > a) b--;
+        order.insert(b, order.removeAt(a));
+        save(on);
+      }),
+      children: [
+        for (var i = 0; i < order.length; i++)
+          Row(
+            key: ValueKey(order[i]),
+            children: [
+            Checkbox(
+              value: on.contains(order[i]),
+              onChanged: (v) => toggle(order[i], v == true),
+            ),
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => toggle(order[i], !on.contains(order[i])),
+                child: Text(tr(labels[order[i]]!), style: const TextStyle(fontSize: 13)),
+              ),
+            ),
+              DropdownButton<int>(
+                value: _durs.contains((dur[order[i]] as num?)?.toInt()) ? (dur[order[i]] as num).toInt() : 0,
+                items: [
+                  DropdownMenuItem(value: 0, child: Text(tr('Standard'))),
+                  for (final d in _durs) DropdownMenuItem(value: d, child: Text(tr('{0} s', [d]))),
+                ],
+                onChanged: (v) => setState(() {
+                  if (v == null || v == 0) {
+                    dur.remove(order[i]);
+                  } else {
+                    dur[order[i]] = v;
+                  }
+                  _o[durKey] = dur;
+                }),
+              ),
+              ReorderableDragStartListener(
+                index: i,
+                child: const Padding(padding: EdgeInsets.all(8), child: Icon(Icons.drag_handle)),
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+
+  /// Auswahl, bei der 0 „Standard“ bedeutet (Schlüssel wird dann entfernt).
+  Widget _optChoice(String key, String title, int def, Map<int, String> items) =>
+      _choice<int>(title, (_o[key] as num?)?.toInt() ?? def, items, (v) {
+        if (v == def) {
+          _o.remove(key);
+        } else {
+          _o[key] = v;
+        }
+      });
+
   List<Widget> _display(BuildContext context) {
-    final chosen = ((_o['pages'] as List?) ?? _pages.keys.toList()).cast<String>();
     final night = _o['night_from'] != null && _o['night_to'] != null;
     final hours = {for (var h = 0; h < 24; h++) h: '${h.toString().padLeft(2, '0')}:00'};
     return [
       Section(
-        title: tr('Was das Display zeigt'),
-        child: Column(children: [
-          for (final e in _pages.entries)
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              title: Text(tr(e.value)),
-              value: chosen.contains(e.key),
-              onChanged: (v) => setState(() {
-                final l = [
-                  for (final k in _pages.keys)
-                    if (k == e.key ? v == true : chosen.contains(k)) k
-                ];
-                if (l.isEmpty) {
-                  toast(context, tr('Mindestens eine Seite muss an sein.'), error: true);
-                } else {
-                  _o['pages'] = l;
-                }
-              }),
-            ),
-          _choice<int>(tr('Seite wechseln nach'), (_o['page_s'] as num? ?? 6).toInt(),
-              {for (final s in const [3, 6, 10, 20, 60]) s: tr('{0} s', [s])}, (v) => _o['page_s'] = v),
+        title: tr('Seiten und Ablauf'),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(tr('Haken = Seite wird gezeigt. Reihenfolge mit dem Griff rechts ziehen, Dauer je Seite daneben.'),
+              style: TextStyle(fontSize: 12, color: context.rc.muted)),
+          _flow('pages', 'page_order', 'page_dur', _pages),
+          _choice<int>(tr('Standard-Dauer je Seite'), (_o['page_s'] as num? ?? 6).toInt(),
+              {for (final s in const [3, 5, 6, 8, 10, 15, 20, 30, 60]) s: tr('{0} s', [s])}, (v) => _o['page_s'] = v),
           _switch('msg_now', tr('Neue Nachricht sofort zeigen'), true),
+          if (_o['msg_now'] as bool? ?? true)
+            _optChoice('msg_s', tr('Neue Nachricht zeigen für'), 25,
+                {for (final s in const [10, 25, 60, 120, 300]) s: tr('{0} s', [s])}),
           _switch('show_dm', tr('Auch private Nachrichten zeigen'), true),
+        ]),
+      ),
+      const SizedBox(height: 12),
+      Section(
+        title: tr('Während einer Übertragung'),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           _switch('xfer', tr('Dateiübertragung anzeigen'), true,
               sub: tr('Während ein Bild, eine Sprachnachricht oder eine Datei über LR-Funk gesendet oder empfangen wird, hält der Seitenwechsel an und das Display zeigt nur die Übertragung: Art, Animation, Fortschritt, Teile und Restzeit, einen Verlauf als Kurve sowie Sendeleistung bzw. Empfangssignal; danach kurz das Ergebnis.')),
+          if (_o['xfer'] as bool? ?? true) ...[
+            Text(tr('Diese Seiten wechseln sich während der Übertragung ab (eigene Auswahl, unabhängig von den normalen Seiten).'),
+                style: TextStyle(fontSize: 12, color: context.rc.muted)),
+            _flow('xpages', 'xpage_order', 'xpage_dur', _xpages),
+            _optChoice('xfer_s', tr('Standard-Dauer je Seite'), 0,
+                {0: tr('wie oben (mind. 4 s)'), for (final s in const [3, 5, 8, 10, 15, 20, 30]) s: tr('{0} s', [s])}),
+            _optChoice('xfer_done_s', tr('Ergebnis danach zeigen'), 12,
+                {0: tr('nicht'), for (final s in const [5, 12, 30, 60]) s: tr('{0} s', [s])}),
+          ],
+        ]),
+      ),
+      const SizedBox(height: 12),
+      Section(
+        title: tr('Erweitert'),
+        child: Column(children: [
+          _switch('slide', tr('Seiten gleiten beim Wechsel'), true),
+          _switch('line', tr('Zeitlinie unter der Kopfzeile'), true,
+              sub: tr('Die gepunktete Linie füllt sich bis zum nächsten Seitenwechsel.')),
+          _optChoice('marquee', tr('Lauftext für lange Zeilen'), 14,
+              {0: tr('aus (abschneiden)'), 8: tr('langsam'), 14: tr('normal'), 24: tr('schnell')}),
         ]),
       ),
       const SizedBox(height: 12),

@@ -51,7 +51,7 @@ class _FakeBox implements NodeBox {
 void main() {
   testWidgets('I²C: Plus, suchen, einrichten, entfernen', (t) async {
     L.lang = 'de';
-    t.view.physicalSize = const Size(400, 2600);
+    t.view.physicalSize = const Size(400, 4000);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
     final box = _FakeBox();
@@ -108,7 +108,7 @@ void main() {
   for (final (type, addr) in const [('ssd1306', 60), ('sht4x', 68), ('ina219', 64), ('ds3231', 104), ('pcf8574', 32), ('custom', 85)]) {
     testWidgets('I²C-Gerät einrichten: $type (Handybreite)', (t) async {
       L.lang = 'de';
-      t.view.physicalSize = const Size(360, 3200);
+      t.view.physicalSize = const Size(360, 4600);
       t.view.devicePixelRatio = 1;
       addTearDown(t.view.reset);
       await t.pumpWidget(MaterialApp(

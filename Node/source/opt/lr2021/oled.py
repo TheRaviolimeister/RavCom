@@ -14,6 +14,7 @@ log = logging.getLogger("lr2021d.oled")
 
 W, H = 128, 64
 PAGES = ("over", "clock", "msg", "radio", "sens", "conn")
+XPAGES = ("prog", "graph", "power")          # Seiten während einer Übertragung: Fortschritt, Verlauf, Leistung/Signal
 FONT_DIR = "/usr/share/fonts/truetype/dejavu/"
 # Takt, Zeilen, Versatz, Startzeile, Ladungspumpe, (Seitenmodus,) COM-Pins, Vorladung, VCOMH, Bild aus dem Speicher, normal
 INIT_1306 = (0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x02, 0xDA, 0x12, 0xD9, 0xF1, 0xDB, 0x40,
@@ -74,7 +75,8 @@ class Display:
         self.xfer_more = 0
         self.xfer_key = None
         self.xfer_t0 = 0.0
-        self.xsub = 0                      # 0 Fortschritt, 1 Verlauf, 2 Funk
+        self.xsub = 0                      # Nummer in self.xpages
+        self.xpages = list(XPAGES)
         self.frac = None                   # Anteil bis zum nächsten Seitenwechsel (Linie unter der Kopfzeile)
         self.view = None
         self.last_im = None
@@ -85,7 +87,9 @@ class Display:
         self.dev, self.o = dev, dev.get("opts") or {}
         self.sh = dev["type"] == "sh1106"
         pages = [p for p in (self.o.get("pages") or PAGES) if p in PAGES]
-        self.pages = pages or ["over"]
+        self.pages = list(dict.fromkeys(pages)) or ["over"]               # Reihenfolge = Ablauf
+        xp = [p for p in (self.o.get("xpages") or XPAGES) if p in XPAGES]
+        self.xpages = list(dict.fromkeys(xp)) or ["prog"]
         self.page = min(self.page, len(self.pages) - 1)
         self.frame, self.contrast = None, None
         self.active = mono()
@@ -113,7 +117,24 @@ class Display:
     def on_message(self):
         self.active = mono()
         if self.o.get("msg_now", True):
-            self.msg_until, self.sub, self.page_at = mono() + 25, 0, mono()
+            self.msg_until, self.sub, self.page_at = mono() + self.num("msg_s", 25, 3, 600), 0, mono()
+
+    def num(self, key, default, lo, hi, src=None):
+        """Zahl aus den Einstellungen, begrenzt; ungültig → Standard."""
+        try:
+            v = float((src if src is not None else self.o).get(key))
+        except (TypeError, ValueError):
+            return default
+        return max(lo, min(hi, v))
+
+    def dur(self, page):
+        """Anzeigedauer einer Seite in Sekunden (eigene Dauer oder allgemeine)."""
+        base = self.num("page_s", 6, 2, 3600)
+        return self.num(page, base, 2, 3600, self.o.get("page_dur") or {})
+
+    def xdur(self, page):
+        base = self.num("xfer_s", max(4, self.num("page_s", 6, 2, 3600)), 2, 3600)
+        return self.num(page, base, 2, 3600, self.o.get("xpage_dur") or {})
 
     def test(self):
         self.test_until = mono() + 8
@@ -197,7 +218,7 @@ class Display:
         self.xfer = None
         if self.o.get("xfer", True):
             try:
-                tl = self.hub.box.transfers()
+                tl = self.hub.box.transfers(keep=self.num("xfer_done_s", 12, 0, 60))
             except Exception:
                 tl = []
             self.xfer = tl[0] if tl else None
@@ -209,7 +230,6 @@ class Display:
             self.view = self.trans = None
             return None
         self._bright()
-        dwell = max(2, int(self.o.get("page_s") or 6))
         if now < self.test_until:
             name = "test"
         elif self.xfer is not None:
@@ -219,14 +239,22 @@ class Display:
             key = (self.xfer["dir"], self.xfer["start"])
             if key != self.xfer_key:
                 self.xfer_key, self.xfer_t0 = key, now
-            xd = max(4, dwell)
-            self.xsub = 0 if self.xfer["end"] is not None else int((now - self.xfer_t0) / xd) % 3
-            self.frac = None if self.xfer["end"] is not None else (now - self.xfer_t0) % xd / xd
+            self.xsub, self.frac = 0, None
+            if self.xfer["end"] is None and len(self.xpages) > 1:
+                ds = [self.xdur(p) for p in self.xpages]
+                x = (now - self.xfer_t0) % sum(ds)
+                for i, dd in enumerate(ds):
+                    if x < dd:
+                        self.xsub, self.frac = i, x / dd
+                        break
+                    x -= dd
         elif now < self.msg_until:
             name = "msg"
+            dwell = self.dur("msg")
             if now - self.page_at >= dwell and self.subs > 1:
                 self.page_at, self.sub = now, (self.sub + 1) % self.subs
         else:
+            dwell = self.dur(self.pages[self.page])
             if now - self.page_at >= dwell:
                 self.page_at = now
                 if self.sub + 1 < self.subs and self.pages[self.page] in ("msg", "sens"):
@@ -234,11 +262,14 @@ class Display:
                 else:
                     self.page, self.sub = (self.page + 1) % len(self.pages), 0
             name = self.pages[self.page]
+            dwell = self.dur(name)
         rotating = name in self.pages and now >= self.msg_until and (len(self.pages) > 1 or self.subs > 1)
-        if name != "xfer":
+        if name not in ("xfer", "test"):
             self.frac = (now - self.page_at) / dwell if rotating else None
+        if self.o.get("line") is False:
+            self.frac = None
         if name == "xfer":
-            view = (name, self.xsub, self.xfer["end"] is not None)
+            view = (name, self.xpages[self.xsub], self.xfer["end"] is not None)
         else:
             view = (name, self.page if name in self.pages else -1, self.sub)
         if (self.view is not None and view != self.view and self.lit and self.last_im is not None
@@ -339,9 +370,12 @@ class Display:
             return
         from PIL import Image, ImageDraw
         span = tw - w + 2
-        cyc = 2.0 + span / MARQUEE + 1.5
-        t = mono() % cyc
-        off = 0 if t < 2.0 else min(span, (t - 2.0) * MARQUEE)
+        sp = self.num("marquee", MARQUEE, 0, 100)
+        if sp <= 0:                                  # Lauftext aus: abgeschnitten mit …
+            d.text((x, y), self.fit(d, s, font, w), font=font, fill=1)
+            return
+        t = mono() % (2.0 + span / sp + 1.5)
+        off = 0 if t < 2.0 else min(span, (t - 2.0) * sp)
         strip = Image.new("1", (w, 14), 0)
         sd = ImageDraw.Draw(strip)
         sd.fontmode = "1"
@@ -743,14 +777,18 @@ class Display:
         rw = d.textlength(right, font=f10)
         d.text((12, -1), self.fit(d, title, b10, W - rw - 34), font=b10, fill=1)
         d.text((W - rw, -1), right, font=f10, fill=1)
-        x0 = W - rw - 19
-        for i in range(3):
+        k = len(self.xpages)
+        x0 = W - rw - 4 - k * 5
+        for i in range(k if k > 1 else 0):
             x = x0 + i * 5
             if i == self.xsub:
                 d.rectangle((x, 4, x + 2, 6), fill=1)
             else:
                 d.point((x + 1, 5), fill=1)
-        n = int(W * max(0.0, min(1.0, self.frac or 0)))
+        if self.frac is None:
+            d.line((0, 12, W - 1, 12), fill=1)
+            return
+        n = int(W * max(0.0, min(1.0, self.frac)))
         for px in range(n, W, 2):
             d.point((px, 12), fill=1)
         if n:
@@ -763,9 +801,10 @@ class Display:
         if t["end"] is not None:
             self._xfer_done(d, t, out)
             return
-        if self.xsub == 1:
+        xp = self.xpages[min(self.xsub, len(self.xpages) - 1)]
+        if xp == "graph":
             return self._xfer_graph(d, t, out)
-        if self.xsub == 2:
+        if xp == "power":
             return self._xfer_radio(d, t, out)
         peer = ", ".join(t["peers"]) if t["peers"] else ""
         kind = self.kind(t)

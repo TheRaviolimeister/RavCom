@@ -11,6 +11,10 @@
   matching symbol, packets fly between the symbol and an antenna, and it switches between three views: progress,
   a progress curve with forecast and speed, and the transmit power (dBm, mW, airtime per part) or the received
   signal (dBm, SNR, bars and a level per received part). The result screen draws its check mark.
+- **Display pages your way:** Settings → I²C devices → display → *Pages and sequence*: tick the pages, drag them
+  into your order and give each page its own time. *During a transfer* has its own list (progress, history, radio)
+  with order and times, plus how long the result stays. *Advanced*: sliding page changes, the time line under the
+  title and the speed of scrolling text (or off).
 - **New look for all display pages:** small symbols (antenna, signal bars, battery, envelope, Wi-Fi, GPS satellite,
   sensor icons) and gentle motion: a packet travelling through a little mesh on the overview, a blinking colon and a
   seconds bar on the clock, a "listening" wave per modem on the radio page that jumps when a packet comes in, long

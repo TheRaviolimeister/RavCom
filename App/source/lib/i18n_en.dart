@@ -1442,8 +1442,8 @@ const Map<String, String> enTexts = {
       'In the chat the emergency button sends your position with MGRS coordinates to everyone.',
   'Display, Sensoren und Uhr (I²C)':
       'Display, sensors and clock (I²C)',
-  'Geräte an den I²C-Buchsen werden gesucht und erkannt. Das Display zeigt Status, Nachrichten oder Messwerte und während einer Dateiübertragung den Fortschritt mit Restzeit, Sensoren können ins Mesh gesendet werden.':
-      'Devices on the I²C sockets are searched for and recognised. The display shows status, messages or readings and, during a file transfer, the progress with the time left; sensor values can be sent into the mesh.',
+  'Geräte an den I²C-Buchsen werden gesucht und erkannt. Das Display zeigt Status, Nachrichten oder Messwerte und während einer Dateiübertragung eigene Seiten mit Fortschritt, Verlauf und Funkwerten; welche Seiten, in welcher Reihenfolge und wie lange, stellst du beim Display ein. Sensoren können ins Mesh gesendet werden.':
+      'Devices on the I²C sockets are searched for and recognised. The display shows status, messages or readings and, during a file transfer, its own pages with progress, history and radio values; which pages, in which order and for how long is set at the display. Sensors can send their readings into the mesh.',
   'Deutsch oder Englisch – gilt für die App und alles, was die Node anzeigt oder meldet.':
       'German or English – applies to the app and everything the node shows or reports.',
   'Darstellung':
@@ -1472,4 +1472,25 @@ const Map<String, String> enTexts = {
       'Update node',
   'Diese Node ist noch zu alt dafür: einmal das Paket über die Web-Oberfläche einspielen (http://10.42.0.1, „Update“), danach geht es hier.':
       'This node is too old for that: install the package once through the web interface (http://10.42.0.1, “Update”), after that it works here.',
+  'Fortschritt (Art, Animation, Balken, Restzeit)': 'Progress (type, animation, bar, time left)',
+  'Verlauf (Kurve, Tempo, fehlende Teile)': 'History (curve, speed, missing parts)',
+  'Funk (Sendeleistung bzw. Empfangssignal)': 'Radio (transmit power or received signal)',
+  'Standard': 'Default',
+  'Seiten und Ablauf': 'Pages and sequence',
+  'Haken = Seite wird gezeigt. Reihenfolge mit dem Griff rechts ziehen, Dauer je Seite daneben.': 'Ticked = page is shown. Drag the handle on the right to change the order; set the time per page next to it.',
+  'Standard-Dauer je Seite': 'Default time per page',
+  'Neue Nachricht zeigen für': 'Show a new message for',
+  'Während einer Übertragung': 'During a transfer',
+  'Diese Seiten wechseln sich während der Übertragung ab (eigene Auswahl, unabhängig von den normalen Seiten).': 'These pages take turns during a transfer (own selection, separate from the normal pages).',
+  'wie oben (mind. 4 s)': 'as above (at least 4 s)',
+  'Ergebnis danach zeigen': 'Show the result afterwards',
+  'nicht': 'no',
+  'Erweitert': 'Advanced',
+  'Seiten gleiten beim Wechsel': 'Pages slide when changing',
+  'Zeitlinie unter der Kopfzeile': 'Time line under the title',
+  'Die gepunktete Linie füllt sich bis zum nächsten Seitenwechsel.': 'The dotted line fills up until the next page change.',
+  'Lauftext für lange Zeilen': 'Scrolling for long lines',
+  'aus (abschneiden)': 'off (cut off)',
+  'langsam': 'slow',
+  'normal': 'normal',
 };
