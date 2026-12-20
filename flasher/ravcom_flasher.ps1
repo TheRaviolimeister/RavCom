@@ -515,10 +515,11 @@ function Get-Cards {
 function Get-Ports {
   @(Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\((COM\d+)\)' } | ForEach-Object {
       $null = $_.Name -match '\((COM\d+)\)'
+      $port = $Matches[1]
       $kind = ''
       if ($_.PNPDeviceID -match 'VID_1A86&PID_7523|VID_10C4&PID_EA60') { $kind = 'console' }
       elseif ($_.PNPDeviceID -match 'VID_1A86&PID_55D3|VID_303A') { $kind = 'esp' }
-      [pscustomobject]@{ Key = $Matches[1]; Text = $_.Name; Kind = $kind }
+      [pscustomobject]@{ Key = $port; Text = $_.Name; Kind = $kind }
     } | Sort-Object Key)
 }
 
