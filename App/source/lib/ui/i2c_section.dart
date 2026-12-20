@@ -465,7 +465,7 @@ class _I2cEditPageState extends State<I2cEditPage> {
           _switch('msg_now', tr('Neue Nachricht sofort zeigen'), true),
           _switch('show_dm', tr('Auch private Nachrichten zeigen'), true),
           _switch('xfer', tr('Dateiübertragung anzeigen'), true,
-              sub: tr('Während eine Datei über LR-Funk gesendet oder empfangen wird, bleibt das Display auf dem Fortschritt stehen: Prozent, Teile, Laufzeit und Restzeit, danach kurz das Ergebnis.')),
+              sub: tr('Während ein Bild, eine Sprachnachricht oder eine Datei über LR-Funk gesendet oder empfangen wird, hält der Seitenwechsel an und das Display zeigt nur die Übertragung: Art, Animation, Fortschritt, Teile und Restzeit, einen Verlauf als Kurve sowie Sendeleistung bzw. Empfangssignal; danach kurz das Ergebnis.')),
         ]),
       ),
       const SizedBox(height: 12),

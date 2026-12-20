@@ -433,6 +433,9 @@ class Job:
         self.eta = None                 # geschätzte Restzeit der ersten Runde in s
         self.started = None             # mono() bei Beginn des Sendens (Anzeige)
         self.ended = None               # mono() bei Ende
+        self.radio = {}                 # Sendewerte für die Anzeige: mhz, dbm, sf, bw_khz
+        self.txlog = []                 # (mono, Luftzeit in ms) je gesendetem Teil
+        self.last_air = None
 
     def public(self):
         d = {"id": self.id, "kind": self.kind, "role": self.role, "state": self.state, "info": self.info,
@@ -874,7 +877,7 @@ class Mailbox:
         elif t == LR_FILE:
             c = chunk_parse(p["body"])
             if c:
-                self._on_chunk(role, key, who, c)
+                self._on_chunk(role, key, who, c, ev)
         elif t == LR_ANNOUNCE:
             a = announce_parse(p["body"])
             if a:
@@ -905,7 +908,7 @@ class Mailbox:
             if role in self.fast_rx:
                 self.fast_rx[role]["last"] = mono()
                 return
-            self.fast_rx[role] = {"last": mono(), "start": mono()}
+            self.fast_rx[role] = {"last": mono(), "start": mono(), "cfg": cfg}
             self._hold(role, 30)
         threading.Thread(target=self._fast_rx_run, args=(role, cfg, who, o), daemon=True).start()
 
@@ -947,7 +950,7 @@ class Mailbox:
         if x is None:
             x = {"xkey": xkey, "role": role, "key": key, "who": who, "xfer": xfer, "count": count, "size": size,
                  "parts": {}, "name": "", "mime": "", "nacks": 0, "timer": None, "announced": False,
-                 "started": mono(), "last": mono(), "first": None}
+                 "started": mono(), "last": mono(), "first": None, "sig": [], "seen": []}
             self.inx[xkey] = x
         return x
 
@@ -974,7 +977,7 @@ class Mailbox:
             if not x["parts"]:
                 self._timer(x, a["air"] + 15, lambda: self._nack(xkey))
 
-    def _on_chunk(self, role, key, who, c):
+    def _on_chunk(self, role, key, who, c, ev=None):
         xkey = "%s:%d" % (key, c["xfer"])
         if xkey in self.done_x:
             if c["idx"] == c["count"] - 1:
@@ -986,6 +989,11 @@ class Mailbox:
                 x["name"], x["mime"] = c["name"] or "", c["mime"] or ""
             x["parts"][c["idx"]] = c["data"]
             x["last"] = mono()
+            if ev is not None:
+                x["sig"].append((mono(), ev.get("rssi"), ev.get("snr")))
+                del x["sig"][:-400]
+            x["seen"].append(mono())
+            del x["seen"][:-400]
             x["first"] = x["first"] or mono()
             x["nacks"] = 0
             self._hold(role, 15)
@@ -1028,7 +1036,8 @@ class Mailbox:
         with self.lock:
             self.in_done = [d for d in self.in_done if mono() - d["end"] < 60][-3:] + [
                 {"who": x["who"], "name": x["name"], "size": len(data), "count": x["count"], "start": x["started"],
-                 "end": mono()}]
+                 "end": mono(), "sig": [(r, n) for _, r, n in x.get("sig", [])],
+                 "mime": x.get("mime") or ""}]
         self._respond(x["role"], self._ack_pkt(x["xfer"], True, []))
         with self.lock:
             if not any(o["role"] == x["role"] for o in self.inx.values()):
@@ -1148,6 +1157,8 @@ class Mailbox:
             if st == -10:                       # Kanal belegt (anderes LoRa-Signal)
                 time.sleep(1 + random.random() * 2)
                 continue
+            if job is not None and st == 0:
+                job.last_air = (ev.get("airtime_us") or 0) / 1000
             return st == 0
         return False
 
@@ -1229,10 +1240,13 @@ class Mailbox:
         cfg0, loud, want = None, False, None
         try:
             cfg0 = m.config()
+            job.radio = {"mhz": cfg0.get("freq_mhz"), "dbm": cfg0.get("power_dbm"), "sf": cfg0.get("sf"),
+                         "bw_khz": cfg0.get("bw_khz")}
             want = job.params.get("loud_dbm")
             if want and want > cfg0["power_dbm"]:
                 apply_cfg(m, cfg0, power=int(want))
                 loud = True
+                job.radio["dbm"] = int(want)
                 log.info("Auftrag %s: volle erlaubte Leistung %d dBm", job.id, want)
         except Exception as e:
             log.warning("Auftrag %s: Funkwerte lesen/setzen: %s", job.id, e)
@@ -1299,6 +1313,9 @@ class Mailbox:
                  fast["power"])
         try:
             job.chan = chan_label(fast)
+            radio0 = dict(job.radio)
+            job.radio = dict(radio0, dbm=fast.get("power", radio0.get("dbm")), sf=fast.get("sf"),
+                             bw_khz=fast.get("bw_hz", 0) / 1000 or radio0.get("bw_khz"))
             self._set(job, "sendet", "sende %d Teile schnell" % n)
             self._send_chunks(job, list(range(n)), fast=True)
             self._ack_loop(job, fast=True)
@@ -1313,6 +1330,7 @@ class Mailbox:
             return True
         log.info("Auftrag %s: keine Antwort auf dem schnellen Kanal – sende mit den normalen Werten", job.id)
         job.chan = chan_label(cfg0)
+        job.radio = radio0
         job.eta = None
         with self.lock:
             job.sent.clear()
@@ -1347,8 +1365,11 @@ class Mailbox:
                 return
             self._drain(role)
             pkt = lr_build(LR_FILE, self.me, random.getrandbits(32), self.call, "", job.chunks[i])
+            job.last_air = None
             self._send(role, pkt, careful=False if fast else None, job=job)
             job.sent.add(i)
+            job.txlog.append((mono(), job.last_air))
+            del job.txlog[:-400]
             if job.round == 0:
                 job.progress = len(job.sent) / len(job.chunks)
                 done = k + 1
@@ -1406,11 +1427,14 @@ class Mailbox:
                 n = len(j.chunks) or 1
                 out.append({
                     "dir": "out", "role": j.role, "name": j.params.get("name") or "", "size": len(j.data), "count": n,
+                    "mime": j.params.get("mime") or "",
                     "have": sorted(j.sent), "done": len(j.sent), "progress": j.progress, "start": j.started,
                     "elapsed": (j.ended or now) - j.started, "eta": j.eta if j.round == 0 else None,
                     "state": j.state, "info": j.info, "round": j.round, "chan": j.chan,
                     "missing": sum(j.missing_by.values()), "peers": list(j.acked_by),
-                    "end": j.ended, "ok": j.state == "fertig" if j.ended is not None else None})
+                    "end": j.ended, "ok": j.state == "fertig" if j.ended is not None else None,
+                    "radio": dict(j.radio), "times": [t - j.started for t, _ in j.txlog],
+                    "air": [a for _, a in j.txlog if a], "sig": []})
             for x in self.inx.values():
                 if not x["parts"] or now - x["last"] > 45:
                     continue
@@ -1421,18 +1445,32 @@ class Mailbox:
                     eta = max(0, (x["count"] - got) / rate - (now - x["last"]))
                 out.append({
                     "dir": "in", "role": x["role"], "name": x["name"], "size": x["size"], "count": x["count"],
+                    "mime": x.get("mime") or "",
                     "have": sorted(x["parts"]), "done": got, "progress": got / max(1, x["count"]), "start": x["started"],
                     "elapsed": now - x["started"], "eta": eta, "state": "", "info": "", "round": 0, "chan": "",
                     "missing": x["count"] - got, "peers": [x["who"]], "end": None, "ok": None,
-                    "stalled": now - x["last"] > 12})
+                    "stalled": now - x["last"] > 12, "radio": self._rx_radio(x["role"]),
+                    "times": [t - x["started"] for t in x["seen"]], "air": [],
+                    "sig": [(r, n) for _, r, n in x["sig"]]})
             for d in self.in_done:
                 if now - d["end"] <= keep:
                     out.append({"dir": "in", "role": "", "name": d["name"], "size": d["size"], "count": d["count"],
+                                "mime": d.get("mime", ""),
                                 "have": list(range(d["count"])), "done": d["count"], "progress": 1.0,
                                 "start": d["start"], "elapsed": d["end"] - d["start"], "eta": 0, "state": "", "info": "",
-                                "round": 0, "chan": "", "missing": 0, "peers": [d["who"]], "end": d["end"], "ok": True})
+                                "round": 0, "chan": "", "missing": 0, "peers": [d["who"]], "end": d["end"], "ok": True,
+                                "radio": {}, "times": [], "air": [], "sig": d.get("sig", [])})
         out.sort(key=lambda t: (t["end"] is not None, -(t["end"] or t["start"])))
         return out
+
+    def _rx_radio(self, role):
+        """Empfangswerte für die Anzeige (schneller Kanal, falls gerade umgestellt)."""
+        c = (self.fast_rx.get(role) or {}).get("cfg") or (self.settings.get("radio") or {}).get(role) or {}
+        try:
+            return {"mhz": c["freq_hz"] / 1e6 if c.get("freq_hz") else None, "sf": c.get("sf"),
+                    "bw_khz": c["bw_hz"] / 1000 if c.get("bw_hz") else None, "dbm": None}
+        except (TypeError, KeyError):
+            return {}
 
     def cancel(self, job_id):
         with self.lock:

@@ -22,6 +22,7 @@ INIT_1106 = (0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0xAD, 0x8B, 0xDA, 0x12, 0
 BRIGHT = (0x01, 0x40, 0xCF)
 SLIDE_S = 0.45                             # Dauer des Gleitens beim Seitenwechsel
 MARQUEE = 14                               # Lauftext, Punkte je Sekunde
+KIND_DE = {"image": "Bild", "voice": "Sprachnachricht", "video": "Video", "text": "Text", "file": "Datei"}
 ANIM = ("over", "clock", "msg", "radio", "conn", "xfer")   # Seiten mit Bewegung: bis 3 Bilder je Sekunde
 
 EN = {
@@ -30,7 +31,17 @@ EN = {
     "keine Messwerte": "no readings", "App verbunden": "app connected", "App nicht verbunden": "no app connected",
     "kein Signal": "no signal", "sucht": "searching", "Nachricht": "Message", "privat": "private",
     "Verbindung": "Connection", "Funk": "Radio", "Messwerte": "Sensors", "Anzeige ok": "Display OK",
-    "R": "N", "Senden": "Sending", "Empfange": "Receiving", "Teile": "parts", "noch": "left",
+    "Sende Bild": "Sending picture", "Sende Sprachnachricht": "Sending voice msg", "Sende Video": "Sending video",
+    "Sende Text": "Sending text", "Sende Datei": "Sending file", "Empfange Bild": "Receiving picture",
+    "Empfange Sprachnachricht": "Receiving voice msg", "Empfange Video": "Receiving video", "Empfange Text": "Receiving text",
+    "Empfange Datei": "Receiving file", "Bild gesendet": "Picture sent", "Sprachnachricht gesendet": "Voice msg sent",
+    "Video gesendet": "Video sent", "Text gesendet": "Text sent", "Datei gesendet": "File sent",
+    "Bild empfangen": "Picture received", "Sprachnachricht empfangen": "Voice msg received",
+    "Video empfangen": "Video received", "Text empfangen": "Text received", "Datei empfangen": "File received",
+    "Bild": "Picture", "Sprachnachricht": "Voice message", "Datei": "File", "gesendet an %s": "sent to %s",
+    "empfangen von %s": "received from %s", "gesendet": "sent", "empfangen": "received",
+    "R": "N", "Verlauf": "Progress", "alle Teile da": "all parts there", "Leistung": "TX power", "an": "to",
+    "Luftzeit": "airtime", "Teil": "part", "Signal": "Signal", "Senden": "Sending", "Empfange": "Receiving", "Teile": "parts", "noch": "left",
     "Gesendet": "Sent", "Empfangen": "Received", "bei": "at", "von": "from", "Dauer": "Time", "Runde": "Round",
     "fehlen": "missing", "warte auf OK": "awaiting OK", "Ankündigung": "announcing",
     "Verbindung abgerissen?": "connection lost?", "Nicht angekommen": "Not delivered", "an alle": "to all",
@@ -61,6 +72,9 @@ class Display:
         self.subs = 1
         self.xfer = None                   # Übertragung, die gerade gezeigt wird
         self.xfer_more = 0
+        self.xfer_key = None
+        self.xfer_t0 = 0.0
+        self.xsub = 0                      # 0 Fortschritt, 1 Verlauf, 2 Funk
         self.frac = None                   # Anteil bis zum nächsten Seitenwechsel (Linie unter der Kopfzeile)
         self.view = None
         self.last_im = None
@@ -199,8 +213,15 @@ class Display:
         if now < self.test_until:
             name = "test"
         elif self.xfer is not None:
-            name = "xfer"                            # Seitenwechsel steht still
+            # eigene Seiten während der Übertragung: Fortschritt, Verlauf, Funk – im Wechsel
+            name = "xfer"
             self.page_at = now
+            key = (self.xfer["dir"], self.xfer["start"])
+            if key != self.xfer_key:
+                self.xfer_key, self.xfer_t0 = key, now
+            xd = max(4, dwell)
+            self.xsub = 0 if self.xfer["end"] is not None else int((now - self.xfer_t0) / xd) % 3
+            self.frac = None if self.xfer["end"] is not None else (now - self.xfer_t0) % xd / xd
         elif now < self.msg_until:
             name = "msg"
             if now - self.page_at >= dwell and self.subs > 1:
@@ -213,10 +234,13 @@ class Display:
                 else:
                     self.page, self.sub = (self.page + 1) % len(self.pages), 0
             name = self.pages[self.page]
-        rotating = name in self.pages and name != "xfer" and now >= self.msg_until and \
-            (len(self.pages) > 1 or self.subs > 1)
-        self.frac = (now - self.page_at) / dwell if rotating else None
-        view = (name, self.page if name in self.pages else -1, self.sub)
+        rotating = name in self.pages and now >= self.msg_until and (len(self.pages) > 1 or self.subs > 1)
+        if name != "xfer":
+            self.frac = (now - self.page_at) / dwell if rotating else None
+        if name == "xfer":
+            view = (name, self.xsub, self.xfer["end"] is not None)
+        else:
+            view = (name, self.page if name in self.pages else -1, self.sub)
         if (self.view is not None and view != self.view and self.lit and self.last_im is not None
                 and name != "test" and self.o.get("slide", True)):
             self.trans = (self.last_im, now)
@@ -238,7 +262,7 @@ class Display:
             self.show(im)
             self.last_im = new
         else:
-            tick = int(now * 3) if name in ANIM else int(now)
+            tick = int(now * (5 if name == "xfer" else 3)) if name in ANIM else int(now)
             key = (nodelang.lang(), name, self.page, self.sub, tick, len(self.hub.msgs), int(self.frac * 32)
                    if self.frac is not None else -1)
             if key != self.drawn or self.frame is None:
@@ -711,69 +735,298 @@ class Display:
                 if 0 <= j < len(filled):
                     d.line((x0 + filled[j], y0 + 3, x0 + filled[j], y1 - 3), fill=0)
 
+    def _xhead(self, d, t, title):
+        """Kopfzeile der Übertragungsseiten: Pfeil, Titel, Seitenpunkte, Laufzeit, Linie bis zum nächsten Wechsel."""
+        f10, b10 = self.font(10), self.font(10, True)
+        self._arrow(d, 0, t["dir"] == "out")
+        right = self.mmss(t["elapsed"])
+        rw = d.textlength(right, font=f10)
+        d.text((12, -1), self.fit(d, title, b10, W - rw - 34), font=b10, fill=1)
+        d.text((W - rw, -1), right, font=f10, fill=1)
+        x0 = W - rw - 19
+        for i in range(3):
+            x = x0 + i * 5
+            if i == self.xsub:
+                d.rectangle((x, 4, x + 2, 6), fill=1)
+            else:
+                d.point((x + 1, 5), fill=1)
+        n = int(W * max(0.0, min(1.0, self.frac or 0)))
+        for px in range(n, W, 2):
+            d.point((px, 12), fill=1)
+        if n:
+            d.line((0, 12, n - 1, 12), fill=1)
+
     def _p_xfer(self, d):
         t = self.xfer
         out = t["dir"] == "out"
-        f9, f10, b10 = self.font(9), self.font(10), self.font(10, True)
+        f9 = self.font(9)
         if t["end"] is not None:
             self._xfer_done(d, t, out)
             return
+        if self.xsub == 1:
+            return self._xfer_graph(d, t, out)
+        if self.xsub == 2:
+            return self._xfer_radio(d, t, out)
         peer = ", ".join(t["peers"]) if t["peers"] else ""
-        title = self.tr("Senden" if out else "Empfange")
-        self._arrow(d, 0, out)
-        right = self.mmss(t["elapsed"])
-        rw = d.textlength(right, font=f10)
-        d.text((12, -1), self.fit(d, title, b10, W - rw - 16), font=b10, fill=1)
-        d.text((W - rw, -1), right, font=f10, fill=1)
-        d.line((0, 12, W - 1, 12), fill=1)
+        kind = self.kind(t)
+        self._xhead(d, t, self.tr("Senden" if out else "Empfange"))
+        # Bühne: links die Art (Bild, Sprachnachricht …), rechts die Antenne, dazwischen fliegen Pakete
+        self.ic_kind(d, 1, 15, kind)
+        ax, ay = W - 11, 23
+        d.line((ax, ay, ax, 35), fill=1)                               # Mast
+        d.polygon([(ax - 5, 35), (ax + 5, 35), (ax, 27)], outline=1)
+        d.ellipse((ax - 1, ay - 1, ax + 1, ay + 1), fill=1)
+        ph = mono() * 2.5
+        for i in range(3):                                            # Funkwellen: nach außen (Senden) oder innen
+            f = (ph + i / 3) % 1
+            r = 3 + (f if out else 1 - f) * 6
+            d.arc((ax - r, ay - r, ax + r, ay + r), 300, 60, fill=1)
+            d.arc((ax - r, ay - r, ax + r, ay + r), 120, 240, fill=1)
+        lab = self.tr(KIND_DE[kind])
+        for sz in (10, 9, 8):
+            lf = self.font(sz, True)
+            if d.textlength(lab, font=lf) <= ax - 37:
+                break
+        d.text((25, 13 + (10 - sz)), self.fit(d, lab, lf, ax - 37), font=lf, fill=1)
+        x0, x1, y = 25, ax - 11, 30
+        for px in range(x0, x1, 3):
+            d.point((px, y), fill=1)
+        span = x1 - x0
+        stalled = t.get("stalled") or (out and t["state"] == "wartet auf Antwort")
+        if not stalled:
+            for k in range(4):                                        # Pakete, kleine Kästchen mit Bits
+                f = (mono() * 0.9 + k / 4) % 1
+                px = x0 + (f if out else 1 - f) * span
+                d.rectangle((px - 3, y - 3, px + 3, y + 3), fill=1)
+                d.point((px - 1, y - 1), fill=0)
+                d.point((px + 1, y + 1), fill=0)
+        else:                                                         # wartet: Punkte laufen langsam hin und her
+            f = abs((mono() * 0.6) % 2 - 1)
+            px = x0 + f * span
+            d.ellipse((px - 2, y - 2, px + 2, y + 2), outline=1)
+        self._bar(d, t, 38, 47)
         pct = "%d%%" % int(t["progress"] * 100 + 1e-6)
-        big = self.font(22 if len(pct) < 4 else 18, True)
-        d.text((0, 14 if len(pct) < 4 else 16), pct, font=big, fill=1)
-        room = W - d.textlength(pct, font=big) - 4
-        d.text((W, 15), self.fit(d, "%d/%d %s" % (t["done"], t["count"], self.tr("Teile")), f9, room), font=f9, fill=1,
-               anchor="ra")
+        b12 = self.font(12, True)
+        d.text((0, 50), pct, font=b12, fill=1)
+        room = W - d.textlength(pct, font=b12) - 6
         if t["round"]:
             s = "%s %d · %d %s" % (self.tr("Runde"), t["round"], t["missing"], self.tr("fehlen"))
         elif t.get("stalled"):
             s = self.tr("Verbindung abgerissen?")
-        elif t["eta"] is not None and t["progress"] < 1:
-            s = "%s %s" % (self.tr("noch"), self.mmss(t["eta"]))
         elif out and t["state"] == "wartet auf Antwort":
             s = self.tr("warte auf OK")
         elif out and t["state"] == "kündigt an":
             s = self.tr("Ankündigung")
         else:
-            s = ""
-        if s:
-            d.text((W, 27), self.fit(d, s, f9, room), font=f9, fill=1, anchor="ra")
-        self._bar(d, t, 38, 49)
-        # untere Zeile im Wechsel: Datei | Funkwerte
+            s = "%d/%d" % (t["done"], t["count"])
+            if t["eta"] is not None and t["progress"] < 1:
+                s += " · %s %s" % (self.tr("noch"), self.mmss(t["eta"]))
         more = " +%d" % self.xfer_more if self.xfer_more > 0 else ""
-        s = "%s · %s" % (t["name"] or "?", self.size(t["size"]))
-        alt = t["chan"] if out else "%s %s" % (self.tr("von"), peer) if peer else ""
-        if alt and int(mono() / 4) % 2:
-            s = alt
-        d.text((0, 52), self.fit(d, s + more, f9), font=f9, fill=1)
+        d.text((W, 52), self.fit(d, s + more, f9, room), font=f9, fill=1, anchor="ra")
+
+    def kind(self, t):
+        m, n = (t.get("mime") or "").lower(), (t.get("name") or "").lower()
+        if m.startswith("image/") or n.endswith((".jpg", ".jpeg", ".png", ".webp", ".gif")):
+            return "image"
+        if m.startswith("audio/") or n.endswith((".c2", ".m4a", ".aac", ".wav", ".ogg", ".opus")):
+            return "voice"
+        if m.startswith("video/") or n.endswith((".mp4", ".mov", ".webm")):
+            return "video"
+        if m.startswith("text/") or n.endswith(".txt"):
+            return "text"
+        return "file"
+
+    def ic_kind(self, d, x, y, kind):
+        """Großes Symbol (20 × 20) für die Art der Übertragung."""
+        if kind == "image":                                           # Bild: Rahmen, Sonne, Berge
+            d.rectangle((x, y + 2, x + 19, y + 17), outline=1)
+            d.ellipse((x + 12, y + 4, x + 16, y + 8), fill=1)
+            d.polygon([(x + 1, y + 16), (x + 7, y + 8), (x + 11, y + 13), (x + 14, y + 10), (x + 18, y + 16)], fill=1)
+        elif kind == "voice":                                         # Mikrofon mit Pegel
+            d.rounded_rectangle((x + 6, y, x + 13, y + 11), radius=3, fill=1)
+            d.arc((x + 3, y + 4, x + 16, y + 15), 0, 180, fill=1)
+            d.line((x + 9, y + 15, x + 9, y + 18), fill=1)
+            d.line((x + 5, y + 19, x + 14, y + 19), fill=1)
+            lv = int(mono() * 6) % 4                                  # Pegelstriche zappeln
+            for i in range(lv):
+                d.point((x + 17 + (i % 2), y + 9 - i * 2), fill=1)
+        elif kind == "video":                                         # Filmstreifen mit Play
+            d.rectangle((x, y + 3, x + 19, y + 16), outline=1)
+            for i in range(4):
+                d.point((x + 2 + i * 5, y + 5), fill=1)
+                d.point((x + 2 + i * 5, y + 14), fill=1)
+            d.polygon([(x + 7, y + 7), (x + 7, y + 13), (x + 13, y + 10)], fill=1)
+        else:                                                         # Dokument mit Eselsohr und Zeilen
+            d.polygon([(x + 3, y), (x + 12, y), (x + 17, y + 5), (x + 17, y + 19), (x + 3, y + 19)], outline=1)
+            d.line((x + 12, y, x + 12, y + 5, x + 17, y + 5), fill=1)
+            for i in range(4 if kind == "text" else 3):
+                d.line((x + 6, y + 8 + i * 3, x + 14 - (i % 2) * 3, y + 8 + i * 3), fill=1)
 
     def _xfer_done(self, d, t, out):
         f9 = self.font(9)
-        if t["ok"]:                                       # Haken
-            d.line((3, 20, 10, 28), fill=1, width=3)
-            d.line((10, 28, 24, 10), fill=1, width=3)
-            head = self.tr("Gesendet" if out else "Empfangen")
+        age = mono() - t["end"]
+        if age < 0.9:                                     # Ring breitet sich einmal aus
+            r = 4 + age * 30
+            d.ellipse((13 - r, 19 - r, 13 + r, 19 + r), outline=1)
+        if t["ok"]:                                       # Haken zeichnet sich
+            f = max(0.0, min(1.0, age / 0.5))
+            a = min(1.0, f / 0.35)
+            d.line((3, 20, 3 + 7 * a, 20 + 8 * a), fill=1, width=3)
+            if f > 0.35:
+                b = (f - 0.35) / 0.65
+                d.line((10, 28, 10 + 14 * b, 28 - 18 * b), fill=1, width=3)
+            head = self.tr(KIND_DE[self.kind(t)])
         else:                                             # Kreuz
             d.line((5, 10, 22, 27), fill=1, width=3)
             d.line((22, 10, 5, 27), fill=1, width=3)
             head = self.tr(t["state"]) if t["state"] else self.tr("Nicht angekommen")
             head = head[:1].upper() + head[1:]
-        hf = self.font(13, True)
-        if d.textlength(head, font=hf) > W - 32:
-            hf = self.font(11, True)
+        for sz in (13, 11, 10, 9):
+            hf = self.font(sz, True)
+            if d.textlength(head, font=hf) <= W - 32:
+                break
         d.text((32, 3), self.fit(d, head, hf, W - 32), font=hf, fill=1)
         peers = ", ".join(t["peers"])
-        s = "%s %s" % (self.tr("bei" if out else "von"), peers) if peers else self.tr("an alle") if out else ""
+        if t["ok"]:
+            s = self.tr("gesendet an %s" if out else "empfangen von %s").replace("%s", peers) if peers else \
+                self.tr("gesendet" if out else "empfangen")
+            if peers and d.textlength(s, font=f9) > W - 32:
+                s = "%s %s" % (self.tr("an" if out else "von"), peers)
+        else:
+            s = "%s %s" % (self.tr("bei" if out else "von"), peers) if peers else self.tr("an alle") if out else ""
         d.text((32, 21), self.fit(d, s, f9, W - 32), font=f9, fill=1)
         d.line((0, 36, W - 1, 36), fill=1)
         d.text((0, 40), self.fit(d, "%s · %s" % (t["name"] or "?", self.size(t["size"])), f9), font=f9, fill=1)
         d.text((0, 52), self.fit(d, "%s %s · %d %s" % (self.tr("Dauer"), self.mmss(t["elapsed"]), t["count"],
                                                         self.tr("Teile")), f9), font=f9, fill=1)
+
+    def _rate(self, t):
+        """Teile je Sekunde aus den letzten Zeitstempeln."""
+        ts = t.get("times") or []
+        if len(ts) >= 2 and ts[-1] > ts[0]:
+            k = ts[-min(len(ts), 20):]
+            return (len(k) - 1) / max(0.001, k[-1] - k[0])
+        return None
+
+    def _xfer_graph(self, d, t, out):
+        """Verlauf: Teile über der Zeit, gestrichelt die Vorhersage bis zum Ende."""
+        self._xhead(d, t, self.tr("Verlauf"))
+        f9 = self.font(9)
+        x0, y0, x1, y1 = 1, 15, W - 1, 49
+        n = max(1, t["count"])
+        ts = t.get("times") or []
+        el = max(1.0, t["elapsed"])
+        eta = t["eta"] if t["eta"] is not None else None
+        total = el + (eta or 0) if eta is not None else max(el * 1.15, el + 5)
+        sx = lambda tt: x0 + (x1 - x0) * min(1.0, tt / total)
+        sy = lambda k: y1 - (y1 - y0) * min(1.0, k / n)
+        # Achsen und Rasterpunkte
+        d.line((x0, y0, x0, y1), fill=1)
+        d.line((x0, y1, x1, y1), fill=1)
+        for q in (0.25, 0.5, 0.75):
+            for px in range(x0 + 2, x1, 4):
+                d.point((px, round(sy(n * q))), fill=1)
+        d.line((x0, round(sy(n)), x0 + 2, round(sy(n))), fill=1)
+        # gemessener Verlauf (Stufen)
+        pts = [(x0, y1)]
+        for k, tt in enumerate(ts[-120:] if len(ts) > 120 else ts):
+            kk = k + 1 + (len(ts) - 120 if len(ts) > 120 else 0)
+            pts.append((round(sx(tt)), round(sy(kk if out else kk))))
+        done = t["done"]
+        pts.append((round(sx(el)), round(sy(done))))
+        if len(pts) > 1:
+            d.line(pts, fill=1, width=1)
+        # Fläche unter der Kurve leicht gerastert
+        for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+            for px in range(ax, bx + 1):
+                yy = ay + (by - ay) * (px - ax) / max(1, bx - ax)
+                for py in range(int(yy) + 2, y1, 3):
+                    if (px + py) % 3 == 0:
+                        d.point((px, py), fill=1)
+        # Vorhersage gestrichelt bis 100 %
+        if eta is not None and done < n:
+            ax, ay, bx, by = sx(el), sy(done), sx(total), sy(n)
+            steps = int(max(abs(bx - ax), abs(by - ay)))
+            for i in range(0, steps, 4):
+                f = i / max(1, steps)
+                f2 = min(1.0, (i + 2) / max(1, steps))
+                d.line((ax + (bx - ax) * f, ay + (by - ay) * f, ax + (bx - ax) * f2, ay + (by - ay) * f2), fill=1)
+        # Jetzt-Punkt blinkt
+        if int(mono() * 3) % 2 == 0:
+            cx, cy = sx(el), sy(done)
+            d.ellipse((cx - 2, cy - 2, cx + 2, cy + 2), fill=1)
+        r = self._rate(t)
+        parts = ["%s %d" % (self.tr("noch"), n - done) if done < n else self.tr("alle Teile da")]
+        if r:
+            parts.append("%.1f %s/s" % (r, self.tr("Teile")))
+            parts.append("%.1f KB/s" % (r * t["size"] / n / 1000))
+        d.text((0, 52), self.fit(d, " · ".join(parts), f9), font=f9, fill=1)
+
+    def _xfer_radio(self, d, t, out):
+        rd = t.get("radio") or {}
+        f9 = self.font(9)
+        chan = []
+        if rd.get("mhz"):
+            chan.append(("%.3f" % rd["mhz"]).replace(".", ","))
+        if rd.get("sf"):
+            chan.append("SF%d" % rd["sf"])
+        if rd.get("bw_khz"):
+            chan.append(("%g kHz" % rd["bw_khz"]).replace(".", ","))
+        if out:
+            self._xhead(d, t, self.tr("Leistung"))
+            dbm = rd.get("dbm")
+            big = self.font(20, True)
+            s = "%d" % dbm if dbm is not None else "–"
+            d.text((0, 14), s, font=big, fill=1)
+            d.text((d.textlength(s, font=big) + 3, 22), "dBm", font=self.font(10), fill=1)
+            if dbm is not None:
+                mw = 10 ** (dbm / 10)
+                d.text((W, 16), ("%.0f mW" % mw) if mw >= 10 else ("%.1f mW" % mw).replace(".", ","), font=f9, fill=1,
+                       anchor="ra")
+            # Pegel 0…30 dBm als Segmente; das aktuelle Segment pulsiert beim Senden
+            segs, top = 15, (dbm or 0)
+            on = int(max(0, min(30, top)) / 30 * segs + 0.5)
+            for i in range(segs):
+                x = 60 + i * 4
+                h = 3 + i * 9 // segs
+                if i < on - 1 or (i == on - 1 and int(mono() * 3) % 2 == 0):
+                    d.rectangle((x, 37 - h, x + 2, 37), fill=1)
+                else:
+                    d.point((x + 1, 37), fill=1)
+            d.line((0, 40, W - 1, 40), fill=1)
+            d.text((0, 41), self.fit(d, " · ".join(chan) or "–", f9), font=f9, fill=1)
+            air = t.get("air") or []
+            s = "%s %.0f ms/%s" % (self.tr("Luftzeit"), sum(air[-20:]) / len(air[-20:]), self.tr("Teil")) if air else ""
+            if t["peers"]:
+                s = (s + " · " if s else "") + "OK: " + ", ".join(t["peers"])
+            d.text((0, 52), self.fit(d, s or self.tr("warte auf OK"), f9), font=f9, fill=1)
+            return
+        self._xhead(d, t, self.tr("Signal"))
+        sig = [v for v in t.get("sig") or [] if v[0] is not None]
+        big = self.font(20, True)
+        if sig:
+            rssi, snr = sig[-1]
+            s = "%.0f" % rssi
+            d.text((0, 14), s, font=big, fill=1)
+            d.text((d.textlength(s, font=big) + 3, 22), "dBm", font=self.font(10), fill=1)
+            lvl = self.level(rssi)
+            for i in range(5):                          # große Empfangsbalken
+                x, h = W - 26 + i * 5, 4 + i * 4
+                if i < lvl:
+                    d.rectangle((x, 34 - h, x + 3, 34), fill=1)
+                else:
+                    d.rectangle((x, 34 - h, x + 3, 34), outline=1)
+            if snr is not None:
+                d.text((W - 30, 14), "SNR %.0f" % snr, font=f9, fill=1, anchor="ra")
+            # Signal je empfangenem Teil (die letzten 60) als Säulen
+            vals = [r for r, _ in sig[-60:]]
+            lo, hi = min(vals) - 2, max(vals) + 2
+            bw = max(1, min(4, (W - 2) // len(vals)))
+            for i, v in enumerate(vals):
+                x = 1 + i * bw
+                h = 1 + int(10 * (v - lo) / max(1, hi - lo))
+                d.rectangle((x, 49 - h, x + bw - 2 if bw > 1 else x, 49), fill=1)
+            d.line((0, 50, W - 1, 50), fill=1)
+        else:
+            d.text((W // 2, 32), self.tr("kein Signal"), font=self.font(10), fill=1, anchor="mm")
+        d.text((0, 52), self.fit(d, " · ".join(chan) or "–", f9), font=f9, fill=1)

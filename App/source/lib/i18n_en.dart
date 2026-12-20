@@ -1210,8 +1210,8 @@ const Map<String, String> enTexts = {
   'Name (z. B. Außen, Akku)': 'Name (e.g. outside, battery)',
   'Neue Nachricht sofort zeigen': 'Show new messages at once',
   'Dateiübertragung anzeigen': 'Show file transfers',
-  'Während eine Datei über LR-Funk gesendet oder empfangen wird, bleibt das Display auf dem Fortschritt stehen: Prozent, Teile, Laufzeit und Restzeit, danach kurz das Ergebnis.':
-      'While a file is sent or received over LR radio, the display stays on the progress: percent, parts, time so far and time left, then briefly the result.',
+  'Während ein Bild, eine Sprachnachricht oder eine Datei über LR-Funk gesendet oder empfangen wird, hält der Seitenwechsel an und das Display zeigt nur die Übertragung: Art, Animation, Fortschritt, Teile und Restzeit, einen Verlauf als Kurve sowie Sendeleistung bzw. Empfangssignal; danach kurz das Ergebnis.':
+      'While a picture, voice message or file is sent or received over LR radio, the pages stop changing and the display shows only the transfer: type, animation, progress, parts and time left, a progress curve and the transmit power or received signal; afterwards the result for a moment.',
   'Neues Gerät einrichten': 'Set up a new device',
   'Niedrigstes Byte zuerst (Little Endian)': 'Lowest byte first (little endian)',
   'Noch kein Gerät eingerichtet. Gerät anstecken, auf das Plus tippen und suchen lassen.':
